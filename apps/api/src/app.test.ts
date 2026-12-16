@@ -273,4 +273,32 @@ describe("FitPlan API", function () {
     expect(updateResponse.statusCode).toBe(200);
     expect(updateResponse.json<ApiSuccess<WorkoutSession>>().data.exercises[0]?.sets[0]?.reps).toBe(12);
   });
+
+  it("keeps distinct sets and warm-up status when editing a workout", async function () {
+    const performedAt = new Date().toISOString();
+    const exercises = [{
+      exerciseName: "杠铃深蹲", position: 1, sets: [
+        { setNumber: 1, setType: "weight_reps", isWarmup: true, weightKg: 20, reps: 12 },
+        { setNumber: 2, setType: "weight_reps", isWarmup: false, weightKg: 40, reps: 8 }
+      ]
+    }];
+    const created = await app.inject({ method: "POST", url: "/api/v1/workouts",
+      headers: { authorization: "Bearer " + accessToken },
+      payload: { performedAt, exercises }
+    });
+    expect(created.statusCode).toBe(201);
+    const id = created.json<ApiSuccess<WorkoutSession>>().data.id;
+    const edited = await app.inject({ method: "PATCH", url: "/api/v1/workouts/" + id,
+      headers: { authorization: "Bearer " + accessToken },
+      payload: { performedAt, exercises: [{ ...exercises[0], sets: [
+        exercises[0]!.sets[0],
+        { setNumber: 2, setType: "weight_reps", isWarmup: false, weightKg: 42.5, reps: 7 }
+      ] }] }
+    });
+    expect(edited.statusCode).toBe(200);
+    expect(edited.json<ApiSuccess<WorkoutSession>>().data.exercises[0]?.sets).toMatchObject([
+      { isWarmup: true, weightKg: 20, reps: 12 },
+      { isWarmup: false, weightKg: 42.5, reps: 7 }
+    ]);
+  });
 });

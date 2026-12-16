@@ -102,6 +102,7 @@ export interface WorkoutSet {
   id?: Id;
   setNumber: number;
   setType: WorkoutSetType;
+  isWarmup?: boolean;
   weightKg?: number;
   reps?: number;
   durationSeconds?: number;

@@ -142,6 +142,7 @@ model WorkoutSet {
   sessionExerciseId String                 @map("session_exercise_id")
   setNumber         Int                    @map("set_number")
   setType           String                 @map("set_type")
+  isWarmup          Boolean                @default(false) @map("is_warmup")
   weightKg          Decimal?               @db.Decimal(6, 2) @map("weight_kg")
   reps              Int?
   durationSeconds   Int?                   @map("duration_seconds")

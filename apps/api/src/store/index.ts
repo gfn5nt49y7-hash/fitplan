@@ -19,6 +19,10 @@ function resolveStorageMode(): "postgres" | "json" {
 
 const mode = resolveStorageMode();
 
+if (process.env.VERCEL_ENV === "production" && mode !== "postgres") {
+  throw new Error("FitPlan production requires PostgreSQL storage.");
+}
+
 if (mode === "postgres" && !process.env.DATABASE_URL?.trim()) {
   throw new Error(
     "FITPLAN_STORAGE=postgres 但缺少 DATABASE_URL，请检查 apps/api/.env"

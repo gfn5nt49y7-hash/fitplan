@@ -11,6 +11,11 @@ function run(args) {
 console.log("[vercel-build] 生成 Prisma Client...");
 run(["--filter", "@fitplan/api", "exec", "prisma", "generate"]);
 
+if (process.env.VERCEL_ENV === "production"
+  && (!process.env.DATABASE_URL?.trim() || process.env.FITPLAN_STORAGE !== "postgres")) {
+  throw new Error("生产部署必须设置 DATABASE_URL 和 FITPLAN_STORAGE=postgres，避免训练记录存入临时内存。");
+}
+
 if (process.env.DATABASE_URL?.trim()) {
   console.log("[vercel-build] 检测到 DATABASE_URL，执行迁移与种子数据...");
   run(["--filter", "@fitplan/api", "db:deploy"]);

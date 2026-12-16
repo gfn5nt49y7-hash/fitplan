@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import FitIcon from "./FitIcon.vue";
-import CountInput from "./CountInput.vue";
-import WeightInput from "./WeightInput.vue";
+import WorkoutSetEditor from "./WorkoutSetEditor.vue";
 import ListPager from "./ListPager.vue";
 import { watch, computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import type {
@@ -16,11 +15,13 @@ import type {
   WeeklyStats,
   WorkoutSession
 } from "@fitplan/contracts";
+import type { WorkoutSet } from "@fitplan/contracts";
 import AuthView from "./AuthView.vue";
 import EvidenceSources from "./EvidenceSources.vue";
 import MuscleAnatomy from "./MuscleAnatomy.vue";
 import TrainingLogic from "./TrainingLogic.vue";
 import { apiRequest, clearAccessToken, downloadWorkoutExport, getAccessToken } from "./api";
+import { createEditableSet, isEditableSet, toWorkoutSets, type EditableSet } from "./workout-draft";
 
 interface PlanDetail {
   plan: PlanSummary;
@@ -28,10 +29,18 @@ interface PlanDetail {
 }
 
 interface DraftEntry {
-  weightKg: string;
-  reps: number;
-  sets: number;
-  durationSeconds: number;
+  sets: EditableSet[];
+}
+
+interface SavedWorkoutDraft {
+  version: 1;
+  userId: string;
+  planId: string;
+  activeDay: number;
+  entries: Record<string, DraftEntry>;
+  savedAt: number;
+  restDurationSeconds: number;
+  restEndsAt: number | null;
 }
 
 type AppPage = "plans" | "progress" | "library" | "anatomy" | "records" | "profile";
@@ -85,6 +94,52 @@ const customRows = ref([
 ]);
 const draft = reactive<Record<string, DraftEntry>>({});
 const editDraft = reactive<Record<string, DraftEntry>>({});
+const storedDraft = ref<SavedWorkoutDraft | null>(null);
+const restDurationSeconds = ref(90);
+const restEndsAt = ref<number | null>(null);
+const timerNow = ref(Date.now());
+let timerId: number | undefined;
+const restRemaining = computed(() => Math.max(0, Math.ceil(((restEndsAt.value ?? 0) - timerNow.value) / 1000)));
+function startRestTimer() { restEndsAt.value = Date.now() + restDurationSeconds.value * 1000; timerNow.value = Date.now(); }
+function stopRestTimer() { restEndsAt.value = null; }
+function setRestDuration(seconds: number) {
+  restDurationSeconds.value = Math.max(15, Math.min(600, seconds));
+  if (restEndsAt.value) startRestTimer();
+}
+
+function draftKey(userId: string) { return `fitplan_workout_draft_v1_${userId}`; }
+function readStoredDraft(userId: string): SavedWorkoutDraft | null {
+  try {
+    const raw = window.localStorage.getItem(draftKey(userId));
+    if (!raw) return null;
+    const value = JSON.parse(raw) as SavedWorkoutDraft;
+    if (value.version !== 1 || value.userId !== userId || typeof value.planId !== "string"
+      || !value.entries || typeof value.entries !== "object" || !Number.isInteger(value.activeDay)) return null;
+    for (const entry of Object.values(value.entries)) {
+      if (!Array.isArray(entry.sets) || entry.sets.length < 1 || entry.sets.length > 30
+        || !entry.sets.every(isEditableSet)) return null;
+    }
+    return value;
+  } catch { return null; }
+}
+function persistWorkoutDraft() {
+  if (!currentUser.value || !selectedPlan.value) return;
+  const value: SavedWorkoutDraft = {
+    version: 1, userId: currentUser.value.id, planId: selectedPlan.value.plan.id,
+    activeDay: activeDay.value, entries: JSON.parse(JSON.stringify(draft)) as Record<string, DraftEntry>,
+    savedAt: Date.now(), restDurationSeconds: restDurationSeconds.value, restEndsAt: restEndsAt.value
+  };
+  try { window.localStorage.setItem(draftKey(value.userId), JSON.stringify(value)); storedDraft.value = value; }
+  catch { /* Storage may be unavailable in private browsing. */ }
+}
+function discardWorkoutDraft() {
+  if (currentUser.value) {
+    try { window.localStorage.removeItem(draftKey(currentUser.value.id)); } catch { /* Ignore. */ }
+  }
+  storedDraft.value = null;
+  stopRestTimer();
+}
+watch([draft, activeDay, restDurationSeconds, restEndsAt], persistWorkoutDraft, { deep: true });
 
 const activePageInfo = computed(function () {
   return pageInfo[activePage.value];
@@ -129,8 +184,7 @@ const featuredSplit = computed(() => splitPlans.value.find(plan => plan?.slug ==
 watch(chosenSplit, () => { chosenDay.value = 1; });
 async function startFeaturedDay() {
   if (!featuredSplit.value) return;
-  await choosePlan(featuredSplit.value.id);
-  activeDay.value = chosenDay.value;
+  await choosePlan(featuredSplit.value.id, chosenDay.value);
 }
 const filteredPlans = computed(() => plans.value.filter(plan => plan.isCustom));
 function dayLabel(plan: PlanSummary, day: number) {
@@ -263,6 +317,7 @@ async function restoreSession() {
   try {
     currentUser.value = await apiRequest<Profile>("/api/v1/auth/me");
     profileName.value = currentUser.value.displayName;
+    storedDraft.value = readStoredDraft(currentUser.value.id);
     await loadData();
   } catch (_cause) {
     clearAccessToken();
@@ -276,6 +331,7 @@ async function restoreSession() {
 async function handleAuthenticated(session: AuthSession) {
   currentUser.value = session.user;
   profileName.value = session.user.displayName;
+  storedDraft.value = readStoredDraft(session.user.id);
   authLoading.value = false;
   await loadData();
 }
@@ -297,6 +353,8 @@ async function logout() {
   page.value = 1;
   selectedPlan.value = null;
   editingWorkout.value = null;
+  storedDraft.value = null;
+  stopRestTimer();
 }
 
 async function updateProfile() {
@@ -329,6 +387,7 @@ async function deleteAccount() {
   if (!window.confirm("确定注销账号并删除全部训练记录吗？此操作不可恢复。")) return;
   try {
     await apiRequest<void>("/api/v1/auth/me", { method: "DELETE" });
+    discardWorkoutDraft();
     clearAccessToken();
     currentUser.value = null;
     plans.value = [];
@@ -344,22 +403,41 @@ async function deleteAccount() {
   }
 }
 
-async function choosePlan(planId: string) {
+function plannedSetType(item: PlannedExercise) {
+  return item.targetSeconds !== undefined ? "time" as const
+    : item.exercise.equipment === "无器械" ? "bodyweight" as const : "weight_reps" as const;
+}
+function lastSetsFor(exerciseId?: string, exerciseName?: string) {
+  return workouts.value
+    .flatMap((workout) => workout.exercises.map((exercise) => ({ exercise, at: workout.performedAt })))
+    .filter(({ exercise }) => (exerciseId && exercise.exerciseId === exerciseId)
+      || (exerciseName && exercise.exerciseName === exerciseName))
+    .sort((a, b) => b.at.localeCompare(a.at))[0]?.exercise.sets ?? [];
+}
+function createPlanDraft(item: PlannedExercise): DraftEntry {
+  return { sets: Array.from({ length: item.targetSets }, () =>
+    createEditableSet(plannedSetType(item), item.targetReps ?? 10, item.targetSeconds ?? 30)) };
+}
+async function choosePlan(planId: string, day?: number) {
   error.value = "";
   try {
-    selectedPlan.value = await apiRequest<PlanDetail>("/api/v1/plans/" + planId);
-    activeDay.value = selectedPlan.value.exercises[0]?.dayNumber ?? 1;
+    if (storedDraft.value && storedDraft.value.planId !== planId
+      && !window.confirm("开始新计划会替换未完成的训练草稿，继续吗？")) return;
+    const detail = await apiRequest<PlanDetail>("/api/v1/plans/" + planId);
+    const saved = storedDraft.value?.planId === planId ? storedDraft.value : null;
     Object.keys(draft).forEach(function (key) {
       delete draft[key];
     });
-    selectedPlan.value.exercises.forEach(function (item) {
-      draft[item.id] = {
-        weightKg: "",
-        reps: item.targetReps ?? 10,
-        sets: item.targetSets,
-        durationSeconds: item.targetSeconds ?? 30
-      };
+    detail.exercises.forEach(function (item) {
+      draft[item.id] = saved?.entries[item.id] ?? createPlanDraft(item);
     });
+    selectedPlan.value = detail;
+    activeDay.value = day ?? saved?.activeDay ?? detail.exercises[0]?.dayNumber ?? 1;
+    if (saved) {
+      restDurationSeconds.value = Math.max(15, Math.min(600, saved.restDurationSeconds || 90));
+      restEndsAt.value = saved.restEndsAt && saved.restEndsAt > Date.now() ? saved.restEndsAt : null;
+    } else stopRestTimer();
+    persistWorkoutDraft();
     window.setTimeout(function () {
       document.querySelector("#workout-panel")?.scrollIntoView({ behavior: "smooth" });
     }, 30);
@@ -375,19 +453,7 @@ async function saveWorkout() {
 
   try {
     const exercises = activePlanExercises.value.map(function (item) {
-      const entry = draft[item.id] ?? {
-        weightKg: "",
-        reps: item.targetReps ?? 10,
-        sets: item.targetSets,
-        durationSeconds: item.targetSeconds ?? 30
-      };
-      const isTimed = item.targetSeconds !== undefined;
-      const isBodyweight = item.exercise.equipment === "无器械";
-      const setType = isTimed
-        ? "time" as const
-        : isBodyweight
-          ? "bodyweight" as const
-          : "weight_reps" as const;
+      const entry = draft[item.id] ?? createPlanDraft(item);
       return {
         exerciseId: item.exercise.id,
         exerciseName: item.exercise.name,
@@ -395,16 +461,7 @@ async function saveWorkout() {
         targetSets: item.targetSets,
         ...(item.targetReps === undefined ? {} : { targetReps: item.targetReps }),
         targetSeconds: item.targetSeconds,
-        sets: Array.from({ length: entry.sets }, function (_, index) {
-          return {
-            setNumber: index + 1,
-            setType,
-            ...(entry.weightKg !== "" ? { weightKg: Number(entry.weightKg.replace(",", ".")) } : {}),
-            ...(setType === "time"
-              ? { durationSeconds: entry.durationSeconds }
-              : { reps: entry.reps })
-          };
-        })
+        sets: toWorkoutSets(entry.sets)
       };
     });
 
@@ -422,10 +479,12 @@ async function saveWorkout() {
     });
 
     workouts.value.unshift(created);
-    stats.value = await apiRequest<WeeklyStats>("/api/v1/stats/weekly");
     selectedPlan.value = null;
+    discardWorkoutDraft();
     showNotice("训练记录已保存");
     window.scrollTo(0, 0);
+    try { stats.value = await apiRequest<WeeklyStats>("/api/v1/stats/weekly"); }
+    catch { /* The workout is saved even if the summary cannot refresh. */ }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "训练记录保存失败";
   } finally {
@@ -531,12 +590,8 @@ function openEditWorkout(workout: WorkoutSession) {
   editingWorkout.value = JSON.parse(JSON.stringify(workout)) as WorkoutSession;
   clearEditDraft();
   editingWorkout.value.exercises.forEach(function (exercise) {
-    const firstSet = exercise.sets[0];
     editDraft[exercise.id ?? String(exercise.position)] = {
-      weightKg: String(firstSet?.weightKg ?? ""),
-      reps: firstSet?.reps ?? 10,
-      sets: exercise.sets.length,
-      durationSeconds: firstSet?.durationSeconds ?? 30
+      sets: exercise.sets.map((set) => createEditableSet(set.setType, set.reps ?? 10, set.durationSeconds ?? 30, set))
     };
   });
   window.setTimeout(function () {
@@ -551,13 +606,7 @@ async function saveWorkoutEdit() {
   try {
     const exercises = editingWorkout.value.exercises.map(function (item) {
       const key = item.id ?? String(item.position);
-      const entry = editDraft[key] ?? {
-        weightKg: String(item.sets[0]?.weightKg ?? ""),
-        reps: item.sets[0]?.reps ?? 10,
-        sets: item.sets.length,
-        durationSeconds: item.sets[0]?.durationSeconds ?? 30
-      };
-      const setType = item.sets[0]?.setType ?? "weight_reps";
+      const entry = editDraft[key];
       return {
         exerciseId: item.exerciseId,
         exerciseName: item.exerciseName,
@@ -566,16 +615,7 @@ async function saveWorkoutEdit() {
         targetReps: item.targetReps,
         targetSeconds: item.targetSeconds,
         notes: item.notes,
-        sets: Array.from({ length: entry.sets }, function (_, index) {
-          return {
-            setNumber: index + 1,
-            setType,
-            ...(entry.weightKg !== "" ? { weightKg: Number(entry.weightKg.replace(",", ".")) } : {}),
-            ...(setType === "time"
-              ? { durationSeconds: entry.durationSeconds }
-              : { reps: entry.reps })
-          };
-        })
+        sets: entry ? toWorkoutSets(entry.sets) : item.sets.map(({ id: _id, ...set }) => set)
       };
     });
 
@@ -596,9 +636,10 @@ async function saveWorkoutEdit() {
     workouts.value = workouts.value.map(function (item) {
       return item.id === updated.id ? updated : item;
     });
-    stats.value = await apiRequest<WeeklyStats>("/api/v1/stats/weekly");
     editingWorkout.value = null;
     showNotice("训练记录已更新");
+    try { stats.value = await apiRequest<WeeklyStats>("/api/v1/stats/weekly"); }
+    catch { /* The edited workout is already saved. */ }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "训练记录更新失败";
   } finally {
@@ -639,6 +680,10 @@ function focusLabel(value: PlanSummary["focus"]) {
 function formatIndex(index: number) {
   return String(index + 1).padStart(2, "0");
 }
+function formatSet(set: WorkoutSet) {
+  const amount = set.setType === "time" ? `${set.durationSeconds ?? "—"} 秒` : `${set.reps ?? "—"} 次`;
+  return `${set.isWarmup ? "热身 " : ""}${set.weightKg === undefined ? "" : `${set.weightKg} kg × `}${amount}`;
+}
 
 function syncPageFromHash() {
   const nextPage = pageFromHash();
@@ -653,6 +698,13 @@ function syncPageFromHash() {
 }
 
 onMounted(function () {
+  timerId = window.setInterval(() => {
+    timerNow.value = Date.now();
+    if (restEndsAt.value && restEndsAt.value <= timerNow.value) {
+      restEndsAt.value = null;
+      if (selectedPlan.value) showNotice("休息结束，可以开始下一组");
+    }
+  }, 1000);
   const initialPage = pageFromHash();
   activePage.value = initialPage;
   if (window.location.hash !== "#/" + initialPage) {
@@ -665,6 +717,7 @@ onMounted(function () {
 
 onBeforeUnmount(function () {
   window.removeEventListener("hashchange", syncPageFromHash);
+  if (timerId !== undefined) window.clearInterval(timerId);
 });
 </script>
 
@@ -738,6 +791,11 @@ onBeforeUnmount(function () {
 
     <section v-if="activePage === 'plans' && !selectedPlan" class="section">
       <template v-if="!customPlanOpen">
+        <div v-if="storedDraft" class="draft-resume">
+          <div><strong>有一份未完成的训练</strong><span>上次填写的组数和重量已保存在这台设备上。</span></div>
+          <button type="button" @click="choosePlan(storedDraft.planId)">继续训练</button>
+          <button type="button" class="draft-discard" @click="discardWorkoutDraft">放弃草稿</button>
+        </div>
 
         <div v-if="loading" class="loading-card">正在加载训练计划…</div>
         <div v-else class="plan-studio">
@@ -996,9 +1054,17 @@ onBeforeUnmount(function () {
         <div>
           <p class="eyebrow">今日训练</p>
           <h2>{{ selectedPlan.plan.name }}</h2>
-          <p>填写每个动作的数据，每组使用相同设置。</p>
+          <p>逐组填写重量和次数，完成一组即可开始休息计时。保存时会记录表单中的所有组。</p>
         </div>
         <button type="button" class="close-button" aria-label="关闭训练表单" @click="selectedPlan = null">×</button>
+      </div>
+
+      <div class="rest-timer" aria-live="polite">
+        <div><span>组间休息</span><strong>{{ restEndsAt ? `${Math.floor(restRemaining / 60)}:${String(restRemaining % 60).padStart(2, '0')}` : '准备就绪' }}</strong></div>
+        <div class="rest-controls">
+          <button v-for="seconds in [60, 90, 120]" :key="seconds" type="button" :aria-pressed="restDurationSeconds === seconds" @click="setRestDuration(seconds)">{{ seconds }} 秒</button>
+          <button v-if="restEndsAt" type="button" @click="stopRestTimer">结束休息</button>
+        </div>
       </div>
 
       <div v-if="planDays.length > 1" class="day-tabs" role="tablist" aria-label="选择训练日">
@@ -1020,18 +1086,7 @@ onBeforeUnmount(function () {
         <fieldset v-for="(item, index) in activePlanExercises" :key="item.id" class="exercise-fieldset">
           <legend><span>{{ formatIndex(index) }}</span>{{ item.exercise.name }}</legend>
           <p>{{ item.exercise.instructions }}</p>
-          <div class="exercise-fields">
-            <WeightInput v-model="draft[item.id].weightKg" />
-            <label v-if="item.targetSeconds === undefined">
-              每组次数
-              <CountInput v-model="draft[item.id].reps" :max="1000" />
-            </label>
-            <label v-else>
-              每组秒数
-              <input v-model.number="draft[item.id].durationSeconds" type="number" min="1" max="36000" required />
-            </label>
-            <label>组数<CountInput v-model="draft[item.id].sets" :max="20" /></label>
-          </div>
+          <WorkoutSetEditor v-model="draft[item.id].sets" :previous-sets="lastSetsFor(item.exercise.id, item.exercise.name)" show-completion @completed="startRestTimer" />
         </fieldset>
         <button class="save-button" type="submit" :disabled="saving">{{ saving ? "正在保存…" : "保存本次训练" }}</button>
       </form>
@@ -1054,27 +1109,7 @@ onBeforeUnmount(function () {
           class="exercise-fieldset"
         >
           <legend><span>{{ formatIndex(index) }}</span>{{ item.exerciseName }}</legend>
-          <div class="exercise-fields">
-            <WeightInput v-model="editDraft[item.id ?? String(item.position)].weightKg" />
-            <label v-if="item.sets[0]?.setType === 'time'">
-              每组秒数
-              <input
-                v-model.number="editDraft[item.id ?? String(item.position)].durationSeconds"
-                type="number"
-                min="1"
-                max="36000"
-                required
-              />
-            </label>
-            <label v-else>
-              每组次数
-              <CountInput v-model="editDraft[item.id ?? String(item.position)].reps" :max="1000" />
-            </label>
-            <label>
-              组数
-              <CountInput v-model="editDraft[item.id ?? String(item.position)].sets" :max="30" />
-            </label>
-          </div>
+          <WorkoutSetEditor v-model="editDraft[item.id ?? String(item.position)].sets" />
         </fieldset>
         <button class="save-button" type="submit" :disabled="saving">
           {{ saving ? "正在保存…" : "保存修改" }}
@@ -1106,8 +1141,7 @@ onBeforeUnmount(function () {
             <li v-for="exercise in workout.exercises" :key="exercise.id ?? exercise.exerciseName">
               <strong>{{ exercise.exerciseName }}</strong>
               <span>
-                <template v-if="exercise.sets[0]?.weightKg != null">{{ exercise.sets[0].weightKg }} kg · </template>
-                {{ exercise.sets.length }} 组 × {{ exercise.sets[0]?.reps ?? "—" }} 次
+                {{ exercise.sets.length }} 组 · {{ exercise.sets.map(formatSet).join(" / ") }}
               </span>
             </li>
           </ul>

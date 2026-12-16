@@ -110,6 +110,7 @@ function toWorkout(row: WorkoutRow): WorkoutSession {
         id: set.id,
         setNumber: set.setNumber,
         setType: set.setType as WorkoutSetType,
+        isWarmup: set.isWarmup,
         ...(set.weightKg === null ? {} : { weightKg: set.weightKg.toNumber() }),
         ...(set.reps === null ? {} : { reps: set.reps }),
         ...(set.durationSeconds === null ? {} : { durationSeconds: set.durationSeconds }),
@@ -239,6 +240,7 @@ function workoutWriteData(
           create: exercise.sets.map((set) => ({
             setNumber: set.setNumber,
             setType: set.setType,
+            isWarmup: set.isWarmup ?? false,
             weightKg: set.weightKg ?? null,
             reps: set.reps ?? null,
             durationSeconds: set.durationSeconds ?? null,

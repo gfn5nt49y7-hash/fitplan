@@ -1,5 +1,17 @@
 # FitPlan 零卡部署（Vercel Hobby + Neon）
 
+## 阶段一上线前检查（2026-12-16）
+
+线上健康接口目前仍返回 `mode: json`，新训练界面和 PostgreSQL 尚未发布。
+这次更新的生产构建要求同时设置 `DATABASE_URL` 和 `FITPLAN_STORAGE=postgres`；
+缺少任一配置时构建会失败，旧部署继续保留，避免新记录落入临时内存。
+
+发布顺序：先在 Neon 创建数据库并保存连接串到 Vercel Production 环境变量，
+再部署 `develop` 分支。部署前确认云端是否有需要迁移的旧账号和记录；
+旧版内存数据不能从数据库自动恢复。部署后检查 `/api/v1/health` 应返回
+`mode: postgres` 和 `persistence: postgresql`，再用测试账号完成注册、训练记录、
+重新登录及记录读取。数据库迁移前先创建 Neon 快照，之后定期备份。
+
 ## 当前线上状态（2026-11-12 实测）
 
 已从本机用 Vercel CLI 完成生产部署，绕开网页注册、GitHub push 与本机符号链接限制：

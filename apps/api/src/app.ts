@@ -23,6 +23,7 @@ const workoutSetSchema = z
   .object({
     setNumber: z.number().int().min(1).max(30),
     setType: z.enum(["weight_reps", "bodyweight", "time"]),
+    isWarmup: z.boolean().optional(),
     weightKg: z.number().min(0).max(1000).optional(),
     reps: z.number().int().min(1).max(1000).optional(),
     durationSeconds: z.number().int().min(1).max(36000).optional(),
@@ -127,7 +128,8 @@ export function buildApp(options: FastifyServerOptions = {}) {
     status: "ok",
     service: "fitplan-api",
     mode: store.kind,
-    persistence: store.kind === "postgres" ? "postgresql" : "local-json"
+    persistence: store.kind === "postgres" ? "postgresql"
+      : process.env.FITPLAN_PERSISTENCE === "off" ? "memory" : "local-json"
   }));
 
   app.post("/api/v1/auth/register", async (request, reply) => {

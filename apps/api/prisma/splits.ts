@@ -35,5 +35,5 @@ export async function installSplits(db: PrismaClient) {
         daysPerWeek: template.days.length, isPublished: true, exercises: { create: rows }
       }});
     }
-  });
+  }, { maxWait: 20_000, timeout: 120_000 });
 }

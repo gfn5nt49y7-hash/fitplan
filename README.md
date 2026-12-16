@@ -103,7 +103,7 @@ GitHub Actions 会在 develop 和 main 分支推送时执行以上检查。
 
 ## 云端部署
 
-仓库已包含 Render Blueprint（`render.yaml`）和免费部署指南，采用 Cloudflare Pages + Render + Neon PostgreSQL：
+仓库已包含 Render Blueprint（`render.yaml`）和部署指南；当前正式网站部署在 Vercel，数据存储在 Neon PostgreSQL：
 
 - 完整步骤：`docs/deployment.md`
 - 前端通过 `VITE_API_BASE_URL` 指定线上 API
@@ -122,7 +122,7 @@ GitHub Actions 会在 develop 和 main 分支推送时执行以上检查。
 - 用户级训练数据隔离
 - API 自动测试、TypeScript 检查和生产构建
 
-PostgreSQL 的 Prisma 模型、初始迁移和种子数据已经准备好，但当前运行时仍默认使用内存存储。配置数据库后将切换为持久化存储。
+线上运行时使用 PostgreSQL 持久化存储；本地开发可按 `FITPLAN_STORAGE` 切换 PostgreSQL 或 JSON 存储。
 
 ## 素材许可
 

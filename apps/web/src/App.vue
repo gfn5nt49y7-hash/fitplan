@@ -22,6 +22,7 @@ import MuscleAnatomy from "./MuscleAnatomy.vue";
 import TrainingLogic from "./TrainingLogic.vue";
 import { apiRequest, clearAccessToken, downloadWorkoutExport, getAccessToken } from "./api";
 import { createEditableSet, isEditableSet, toWorkoutSets, type EditableSet } from "./workout-draft";
+import { exerciseProgress, loggedExercises } from "./exercise-progress";
 
 interface PlanDetail {
   plan: PlanSummary;
@@ -278,6 +279,23 @@ const progressDays = computed(function () {
 const maxDailySets = computed(function () {
   return Math.max(1, ...progressDays.value.map((day) => day.setCount));
 });
+const progressExercises = computed(() => loggedExercises(workouts.value));
+const selectedProgressExercise = ref("");
+watch(progressExercises, (options) => {
+  if (!options.some((option) => option.key === selectedProgressExercise.value)) {
+    selectedProgressExercise.value = options[0]?.key ?? "";
+  }
+}, { immediate: true });
+const selectedExerciseProgress = computed(() => exerciseProgress(workouts.value, selectedProgressExercise.value));
+const progressUnit = computed(() => selectedExerciseProgress.value.metric === "weight" ? "kg"
+  : selectedExerciseProgress.value.metric === "duration" ? "秒" : "次");
+const progressMetricName = computed(() => selectedExerciseProgress.value.metric === "weight" ? "最高工作重量"
+  : selectedExerciseProgress.value.metric === "duration" ? "最长持续时间" : "最多次数");
+const recentExercisePoints = computed(() => selectedExerciseProgress.value.points.slice(-8));
+const exerciseChartMax = computed(() => Math.max(1, ...recentExercisePoints.value.map((point) => point.value)));
+function shortProgressDate(value: string) {
+  return new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" }).format(new Date(value));
+}
 
 async function loadData() {
   loading.value = true;
@@ -785,6 +803,31 @@ onBeforeUnmount(function () {
             <small>{{ day.label }}</small>
           </div>
         </div>
+      </div>
+      <div class="exercise-progress-card">
+        <div class="exercise-progress-heading">
+          <div><p class="studio-kicker">动作进步</p><h2>看见每一次积累。</h2></div>
+          <label class="exercise-progress-select">选择动作
+            <select v-model="selectedProgressExercise" :disabled="!progressExercises.length">
+              <option v-for="exercise in progressExercises" :key="exercise.key" :value="exercise.key">{{ exercise.name }}</option>
+            </select>
+          </label>
+        </div>
+        <template v-if="selectedExerciseProgress.points.length">
+          <div class="exercise-progress-stats">
+            <div><span>最近一次 · {{ progressMetricName }}</span><strong>{{ selectedExerciseProgress.latest?.value }} <small>{{ progressUnit }}</small></strong></div>
+            <div><span>个人纪录</span><strong>{{ selectedExerciseProgress.record?.value }} <small>{{ progressUnit }}</small></strong><small>{{ shortProgressDate(selectedExerciseProgress.record!.date) }}</small></div>
+          </div>
+          <p class="exercise-progress-note">按每次训练中的最佳正式组统计；热身组不计入。显示最近 {{ recentExercisePoints.length }} 次训练。</p>
+          <div class="exercise-progress-chart" role="img" :aria-label="progressMetricName + '趋势，最近 ' + recentExercisePoints.length + ' 次训练'">
+            <div v-for="(point, index) in recentExercisePoints" :key="point.date + index" class="exercise-progress-point">
+              <span>{{ point.value }}</span>
+              <div class="exercise-progress-column" :style="{ height: Math.max(6, Math.round(point.value / exerciseChartMax * 150)) + 'px' }" :class="{ record: point.value === selectedExerciseProgress.record?.value }"></div>
+              <small>{{ shortProgressDate(point.date) }}</small>
+            </div>
+          </div>
+        </template>
+        <p v-else class="exercise-progress-empty">保存一次训练后，这里会显示动作趋势和个人纪录。</p>
       </div>
       <EvidenceSources area="progress" />
     </section>

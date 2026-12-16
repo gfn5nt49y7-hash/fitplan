@@ -45,6 +45,25 @@ body{background:var(--paper);color:var(--ink)}
 .my-plans{background:white;border:1px solid var(--line);border-radius:20px;padding:18px 22px}
 .my-plans h2{margin:0 0 10px}
 .exercise-card,.record-card,.progress-board,.settings-card,.custom-plan-panel,.workout-panel{border:1px solid var(--line);box-shadow:none}
+.exercise-progress-card{margin:22px 0;padding:clamp(20px,4vw,36px);border:1px solid var(--line);border-radius:20px;background:#fff}
+.exercise-progress-heading{display:flex;align-items:end;justify-content:space-between;gap:20px}
+.exercise-progress-heading h2{margin:5px 0 0;font-size:clamp(1.35rem,3vw,1.9rem);letter-spacing:-.04em}
+.exercise-progress-select{display:grid;gap:8px;min-width:min(260px,100%);font-size:.78rem;color:var(--muted)}
+.exercise-progress-select select{width:100%;padding:11px 14px;border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--ink);font:inherit;font-size:.95rem}
+.exercise-progress-stats{display:flex;flex-wrap:wrap;gap:clamp(24px,6vw,70px);margin:26px 0 8px}
+.exercise-progress-stats>div{display:grid;gap:7px}
+.exercise-progress-stats span,.exercise-progress-stats>div>small,.exercise-progress-note,.exercise-progress-empty{color:var(--muted);font-size:.82rem}
+.exercise-progress-stats strong{font-size:2rem;line-height:1;letter-spacing:-.05em}
+.exercise-progress-stats strong small{font-size:.8rem;font-weight:500;letter-spacing:0}
+.exercise-progress-note{margin:20px 0 8px}
+.exercise-progress-chart{height:205px;display:flex;align-items:end;gap:10px;padding:6px 0 22px;border-bottom:1px solid var(--line)}
+.exercise-progress-point{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:end;gap:7px;height:180px}
+.exercise-progress-point span{font-size:.75rem;font-weight:700;color:var(--ink)}
+.exercise-progress-column{width:min(45px,75%);min-height:6px;border-radius:7px 7px 2px 2px;background:#a7baf1}
+.exercise-progress-column.record{background:#3569ed}
+.exercise-progress-point small{height:16px;color:var(--muted);font-size:.72rem;white-space:nowrap}
+.exercise-progress-empty{margin:28px 0 0}
+@media(max-width:620px){.exercise-progress-heading{align-items:stretch;flex-direction:column}.exercise-progress-select{width:100%}.exercise-progress-chart{gap:5px}.exercise-progress-point small{font-size:.64rem}}
 .exercise-card{border-radius:18px}
 .exercise-card:hover{border-color:#cbd4e5;box-shadow:0 8px 25px #2d42610b}
 .library-toolbar input,.library-toolbar select{border:1px solid var(--line);box-shadow:none}

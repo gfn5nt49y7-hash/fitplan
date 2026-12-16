@@ -16,7 +16,7 @@ interface GoalProfile {
   planHint: string;
 }
 
-const logicOpen = ref(true);
+const logicOpen = ref(false);
 const activeGoal = ref<GoalId>("muscle");
 
 const principles = [
@@ -84,7 +84,7 @@ const goalProfiles: GoalProfile[] = [
     effort: "保留约 2–4 次余力",
     rest: "60–120 秒",
     progression: "先稳定动作和每周出勤，再逐步增加一次重复或少量重量。",
-    planHint: "适合从全身两练、全身三练或居家训练开始。另需安排步行等有氧活动。"
+    planHint: "按时间选择三分化或自己设计短训练。"
   },
   {
     id: "muscle",
@@ -96,7 +96,7 @@ const goalProfiles: GoalProfile[] = [
     effort: "多数有效组保留约 1–3 次余力",
     rest: "复合动作 2–3 分钟，孤立动作约 1–2 分钟",
     progression: "先增加次数，再增加重量或组数；不要同时把所有变量都拉满。",
-    planHint: "全身三练、上下肢分化或推拉腿都能增肌，区别主要是训练量如何分配。"
+    planHint: "根据每周能训练的天数选择三、四或五分化。"
   },
   {
     id: "strength",
@@ -108,7 +108,7 @@ const goalProfiles: GoalProfile[] = [
     effort: "多数组保留约 1–3 次余力",
     rest: "主要复合动作通常需要 2–4 分钟",
     progression: "先提高动作稳定性，再少量增加重量；失败组不是每次都必须出现。",
-    planHint: "5×5 基础力量更偏力量；上下肢分化可以给主要动作更长的恢复间隔。"
+    planHint: "用自己设计来安排想跟踪的力量动作。"
   },
   {
     id: "fat-loss",
@@ -120,41 +120,15 @@ const goalProfiles: GoalProfile[] = [
     effort: "保留约 2–3 次余力，优先保证动作质量",
     rest: "60–120 秒，根据呼吸和动作需求调整",
     progression: "靠饮食和总活动量形成能量缺口，力量训练负责保住力量和肌肉。",
-    planHint: "可先选全身三练或上下肢分化，并单独累计每周至少 150 分钟中等强度有氧。"
+    planHint: "可选择三分化，留出时间安排其他运动。"
   }
 ];
 
 const planLogic = [
-  {
-    name: "全身两练 / 三练",
-    bestFor: "时间有限、初学者、希望全身肌群都获得刺激",
-    logic: "一次训练覆盖主要动作模式，每周重复 2–3 次。三练通常能更均匀地分配周训练量，但单次疲劳也更高。"
-  },
-  {
-    name: "上下肢分化",
-    bestFor: "每周可训练 3–5 次、希望单次更聚焦的人",
-    logic: "把上肢和下肢拆开，让单次训练更聚焦，也能增加同一肌群每周被分配训练量的机会。"
-  },
-  {
-    name: "推拉腿分化",
-    bestFor: "能稳定训练 3–6 次、已有动作基础的人",
-    logic: "推、拉、腿分别对应主要动作模式。训练日更集中，但如果每周只练一次某个部位，训练量分配会较困难。"
-  },
-  {
-    name: "5×5 基础力量",
-    bestFor: "想集中提高基础复合动作表现的人",
-    logic: "低次数、较长休息、优先动作质量。它不适合把每组都做成力竭训练，也不是唯一的增肌方案。"
-  },
-  {
-    name: "部位专项",
-    bestFor: "整体计划稳定后，需要补足某个肌群训练量的人",
-    logic: "专项不是用孤立动作替代全身训练，而是在周总量和恢复允许的前提下增加特定部位的有效组数。"
-  },
-  {
-    name: "居家训练",
-    bestFor: "器械有限、希望降低开始门槛的人",
-    logic: "工具受限不等于没有进阶。可以通过动作难度、节奏、单侧负重、组数和次数逐步增加刺激。"
-  }
+  { name: "自己设计", bestFor: "已有自己的动作安排", logic: "组合动作、设置组数和次数，保存后可重复使用。" },
+  { name: "三分化", bestFor: "想按动作模式分组", logic: "推日练胸、肩和三头，拉日练背和二头，腿日集中练下肢。" },
+  { name: "四分化", bestFor: "想给肩和核心单独留一天", logic: "胸和三头一起练，背和二头一起练，再安排腿日及肩核心日。" },
+  { name: "五分化", bestFor: "希望每天专注一个部位", logic: "胸、背、腿、肩和手臂各安排一个训练日。" }
 ];
 
 const activeProfile = computed(function () {
@@ -166,12 +140,9 @@ const activeProfile = computed(function () {
   <section class="training-logic-module">
     <div class="logic-module-heading">
       <div>
-        <p class="eyebrow">训练底层逻辑</p>
-        <h3>计划不是动作清单，而是一组可调整的训练变量</h3>
-        <p>从目标出发，经过原则与变量，最后才落到具体动作。先理解这一层，再看计划差异。</p>
-      </div>
-      <button type="button" class="logic-toggle" @click="logicOpen = !logicOpen">
-        {{ logicOpen ? "收起逻辑" : "展开逻辑" }}
+        <h3>如何选择训练计划</h3></div>
+      <button type="button" class="logic-toggle" :aria-expanded="logicOpen" @click="logicOpen = !logicOpen">
+        {{ logicOpen ? "收起指南" : "查看指南" }}
       </button>
     </div>
 
@@ -240,7 +211,7 @@ const activeProfile = computed(function () {
       <div class="plan-logic-section">
         <div>
           <p class="eyebrow">计划为什么不同</p>
-          <h4>不是哪套计划最强，而是哪套变量组合适合你</h4>
+          <h4>根据每周时间选择训练方式</h4>
         </div>
         <div class="plan-logic-grid">
           <article v-for="plan in planLogic" :key="plan.name">

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FitIcon from "./FitIcon.vue";
 import { reactive, ref } from "vue";
 import type { AuthSession } from "@fitplan/contracts";
 import { apiRequest, setAccessToken } from "./api";
@@ -60,18 +61,7 @@ async function submit() {
 
 <template>
   <div class="auth-page">
-    <section class="auth-intro">
-      <a class="logo auth-logo" href="/">FitPlan<span>.</span></a>
-      <p class="eyebrow">训练，从第一条记录开始</p>
-      <h1>每一次认真训练，<br /><span>都值得被看见。</span></h1>
-      <p>登录后可以跨设备查看训练计划与历史记录。你的训练数据默认只有自己可见。</p>
-      <div class="auth-points">
-        <span>清晰计划</span>
-        <span>按组记录</span>
-        <span>每周进步</span>
-      </div>
-    </section>
-
+    <a class="brand" href="/"><FitIcon name="library" />FitPlan</a>
     <section class="auth-card">
       <div class="auth-tabs" aria-label="账号操作">
         <button type="button" :class="{ active: mode === 'login' }" @click="switchMode('login')">登录</button>
@@ -79,7 +69,6 @@ async function submit() {
       </div>
 
       <div class="auth-heading">
-        <p class="eyebrow">欢迎来到 FitPlan</p>
         <h2>{{ mode === "login" ? "继续你的训练" : "创建你的账号" }}</h2>
         <p>{{ mode === "login" ? "输入账号信息进入训练空间。" : "只需一分钟，开始记录第一次训练。" }}</p>
       </div>
@@ -146,7 +135,6 @@ async function submit() {
         </button>
       </form>
 
-      <p class="auth-note">当前为开发测试账号，数据服务重启后会清空。正式版将接入云端账号与数据同步。</p>
     </section>
   </div>
 </template>

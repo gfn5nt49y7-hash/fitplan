@@ -16,7 +16,7 @@ const props = defineProps<{
   area: SourceArea;
 }>();
 
-const sourcesOpen = ref(true);
+const sourcesOpen = ref(false);
 
 const sourceCatalog: EvidenceSource[] = [
   {
@@ -102,10 +102,9 @@ const visibleSources = computed(function () {
   <section class="evidence-sources">
     <div class="evidence-heading">
       <div>
-        <p class="eyebrow">数据来源与学习依据</p>
-        <h3>本模块参考了哪些专业体系</h3>
+        <h3>参考资料与来源</h3>
       </div>
-      <button type="button" @click="sourcesOpen = !sourcesOpen">
+      <button type="button" :aria-expanded="sourcesOpen" @click="sourcesOpen = !sourcesOpen">
         {{ sourcesOpen ? "收起来源" : "查看来源" }}
       </button>
     </div>
@@ -123,7 +122,7 @@ const visibleSources = computed(function () {
       </article>
     </div>
 
-    <p class="evidence-disclaimer">
+    <p v-if="sourcesOpen" class="evidence-disclaimer">
       以上为公开教学资料的参考索引，不代表 NASM、ACE 或其他机构对本产品的认证、合作或背书；FitPlan 没有复制其完整课程、评估流程或专有训练处方。
     </p>
   </section>

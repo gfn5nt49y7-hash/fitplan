@@ -1,3 +1,4 @@
+import { installSplits } from './splits.js';
 import { PrismaClient } from "@prisma/client";
 
 const prisma = new PrismaClient();
@@ -427,6 +428,7 @@ async function main() {
     });
   }
 
+  await installSplits(prisma);
   console.log("FitPlan seed complete");
 }
 

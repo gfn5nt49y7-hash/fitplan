@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import FitIcon from "./FitIcon.vue";
+import CountInput from "./CountInput.vue";
+import WeightInput from "./WeightInput.vue";
+import ListPager from "./ListPager.vue";
+import { watch, computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import type {
   AuthSession,
   CreateCustomPlanRequest,
@@ -7,7 +11,6 @@ import type {
   ExerciseSummary,
   KinesiologyModule,
   PlannedExercise,
-  PlanFocus,
   PlanSummary,
   Profile,
   WeeklyStats,
@@ -25,7 +28,7 @@ interface PlanDetail {
 }
 
 interface DraftEntry {
-  weightKg: number;
+  weightKg: string;
   reps: number;
   sets: number;
   durationSeconds: number;
@@ -33,6 +36,7 @@ interface DraftEntry {
 
 type AppPage = "plans" | "progress" | "library" | "anatomy" | "records" | "profile";
 
+const navPages: AppPage[] = ["plans", "progress", "records", "library", "anatomy", "profile"];
 const pageInfo: Record<AppPage, { label: string; title: string }> = {
   plans: { label: "训练计划", title: "训练计划" },
   progress: { label: "训练进度", title: "训练进度" },
@@ -72,7 +76,6 @@ const profileName = ref("");
 const exerciseQuery = ref("");
 const selectedMuscle = ref("全部");
 const selectedEquipment = ref("全部");
-const selectedPlanCategory = ref<PlanFocus | "all">("all");
 const customPlanOpen = ref(false);
 const customPlanName = ref("");
 const customPlanFocus = ref<CreateCustomPlanRequest["focus"]>("full_body");
@@ -107,16 +110,6 @@ const activeKinesiologyModule = computed(function () {
   );
 });
 
-const planCategories = [
-  { value: "all", label: "全部" },
-  { value: "chest", label: "胸" },
-  { value: "shoulders", label: "肩" },
-  { value: "back", label: "背" },
-  { value: "legs", label: "腿" },
-  { value: "arms", label: "手臂" },
-  { value: "core", label: "核心" }
-] as const;
-
 const planFocusOptions = [
   { value: "full_body", label: "综合训练" },
   { value: "chest", label: "胸部" },
@@ -127,10 +120,23 @@ const planFocusOptions = [
   { value: "core", label: "核心" }
 ] as const;
 
-const filteredPlans = computed(function () {
-  if (selectedPlanCategory.value === "all") return plans.value;
-  return plans.value.filter((plan) => plan.focus === selectedPlanCategory.value);
-});
+const splitPlans = computed(() => ["split-3", "split-4", "split-5"].map(slug =>
+  plans.value.find(plan => plan.slug === slug && !plan.isCustom)
+));
+const chosenSplit = ref("split-3");
+const chosenDay = ref(1);
+const featuredSplit = computed(() => splitPlans.value.find(plan => plan?.slug === chosenSplit.value));
+watch(chosenSplit, () => { chosenDay.value = 1; });
+async function startFeaturedDay() {
+  if (!featuredSplit.value) return;
+  await choosePlan(featuredSplit.value.id);
+  activeDay.value = chosenDay.value;
+}
+const filteredPlans = computed(() => plans.value.filter(plan => plan.isCustom));
+function dayLabel(plan: PlanSummary, day: number) {
+  if (plan.slug === "split-3") return ["推 · 胸肩三头", "拉 · 背和二头", "腿"][day - 1];
+  return plan.description.split(" / ")[day - 1];
+}
 
 const filteredExercises = computed(function () {
   const query = exerciseQuery.value.trim().toLowerCase();
@@ -147,6 +153,25 @@ const filteredExercises = computed(function () {
     return matchesQuery && matchesMuscle && matchesEquipment;
   });
 });
+
+const showTheory = ref(false);
+const page = ref(1);
+const viewport = ref(window.innerWidth);
+function resizeLists() { viewport.value = window.innerWidth; }
+onMounted(() => window.addEventListener("resize", resizeLists));
+onBeforeUnmount(() => window.removeEventListener("resize", resizeLists));
+const pageSize = computed(() => viewport.value <= 620 ? 3 : viewport.value <= 960 ? 4 : 6);
+const offset = computed(() => (page.value - 1) * pageSize.value);
+const pages = computed(() => {
+  const count = activePage.value === "plans" ? filteredPlans.value.length
+    : activePage.value === "library" ? filteredExercises.value.length : workouts.value.length;
+  return Math.max(1, Math.ceil(count / pageSize.value));
+});
+watch(pages, count => { page.value = Math.min(page.value, count); });
+watch([activePage, exerciseQuery, selectedMuscle, selectedEquipment], () => { page.value = 1; });
+function visibleRows<T>(items: T[]) {
+  return items.slice(offset.value, offset.value + pageSize.value);
+}
 
 const planDays = computed(function () {
   if (!selectedPlan.value) return [];
@@ -268,6 +293,8 @@ async function logout() {
   kinesiologyModules.value = [];
   workouts.value = [];
   stats.value = null;
+  customPlanOpen.value = false;
+  page.value = 1;
   selectedPlan.value = null;
   editingWorkout.value = null;
 }
@@ -327,7 +354,7 @@ async function choosePlan(planId: string) {
     });
     selectedPlan.value.exercises.forEach(function (item) {
       draft[item.id] = {
-        weightKg: 0,
+        weightKg: "",
         reps: item.targetReps ?? 10,
         sets: item.targetSets,
         durationSeconds: item.targetSeconds ?? 30
@@ -349,7 +376,7 @@ async function saveWorkout() {
   try {
     const exercises = activePlanExercises.value.map(function (item) {
       const entry = draft[item.id] ?? {
-        weightKg: 0,
+        weightKg: "",
         reps: item.targetReps ?? 10,
         sets: item.targetSets,
         durationSeconds: item.targetSeconds ?? 30
@@ -372,7 +399,7 @@ async function saveWorkout() {
           return {
             setNumber: index + 1,
             setType,
-            ...(setType === "weight_reps" ? { weightKg: entry.weightKg } : {}),
+            ...(entry.weightKg !== "" ? { weightKg: Number(entry.weightKg.replace(",", ".")) } : {}),
             ...(setType === "time"
               ? { durationSeconds: entry.durationSeconds }
               : { reps: entry.reps })
@@ -398,6 +425,7 @@ async function saveWorkout() {
     stats.value = await apiRequest<WeeklyStats>("/api/v1/stats/weekly");
     selectedPlan.value = null;
     showNotice("训练记录已保存");
+    window.scrollTo(0, 0);
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "训练记录保存失败";
   } finally {
@@ -456,6 +484,7 @@ async function saveCustomPlan() {
       body: JSON.stringify(payload)
     });
     plans.value.unshift(created.plan);
+    page.value = 1;
     customPlanOpen.value = false;
     showNotice("自定义计划已创建");
   } catch (cause) {
@@ -504,7 +533,7 @@ function openEditWorkout(workout: WorkoutSession) {
   editingWorkout.value.exercises.forEach(function (exercise) {
     const firstSet = exercise.sets[0];
     editDraft[exercise.id ?? String(exercise.position)] = {
-      weightKg: firstSet?.weightKg ?? 0,
+      weightKg: String(firstSet?.weightKg ?? ""),
       reps: firstSet?.reps ?? 10,
       sets: exercise.sets.length,
       durationSeconds: firstSet?.durationSeconds ?? 30
@@ -523,7 +552,7 @@ async function saveWorkoutEdit() {
     const exercises = editingWorkout.value.exercises.map(function (item) {
       const key = item.id ?? String(item.position);
       const entry = editDraft[key] ?? {
-        weightKg: item.sets[0]?.weightKg ?? 0,
+        weightKg: String(item.sets[0]?.weightKg ?? ""),
         reps: item.sets[0]?.reps ?? 10,
         sets: item.sets.length,
         durationSeconds: item.sets[0]?.durationSeconds ?? 30
@@ -541,7 +570,7 @@ async function saveWorkoutEdit() {
           return {
             setNumber: index + 1,
             setType,
-            ...(setType === "weight_reps" ? { weightKg: entry.weightKg } : {}),
+            ...(entry.weightKg !== "" ? { weightKg: Number(entry.weightKg.replace(",", ".")) } : {}),
             ...(setType === "time"
               ? { durationSeconds: entry.durationSeconds }
               : { reps: entry.reps })
@@ -592,10 +621,6 @@ function formatDate(value: string) {
   }).format(new Date(value));
 }
 
-function difficultyLabel(value: PlanSummary["difficulty"]) {
-  return value === "beginner" ? "适合初学者" : "需要基础";
-}
-
 function focusLabel(value: PlanSummary["focus"]) {
   const labels: Record<PlanSummary["focus"], string> = {
     full_body: "全身",
@@ -618,6 +643,7 @@ function formatIndex(index: number) {
 function syncPageFromHash() {
   const nextPage = pageFromHash();
   if (nextPage !== activePage.value) {
+    customPlanOpen.value = false;
     selectedPlan.value = null;
     editingWorkout.value = null;
   }
@@ -651,51 +677,36 @@ onBeforeUnmount(function () {
   <AuthView v-else-if="!currentUser" @authenticated="handleAuthenticated" />
 
   <template v-else>
-    <header class="site-header">
-      <a class="logo" href="#/plans">FitPlan<span>.</span></a>
+    <header class="rail">
+      <a class="brand" href="#/plans"><FitIcon name="library" />FitPlan</a>
       <nav aria-label="主导航">
-        <a href="#/plans" :class="{ active: activePage === 'plans' }" :aria-current="activePage === 'plans' ? 'page' : undefined">训练计划</a>
-        <a href="#/progress" :class="{ active: activePage === 'progress' }" :aria-current="activePage === 'progress' ? 'page' : undefined">训练进度</a>
-        <a href="#/library" :class="{ active: activePage === 'library' }" :aria-current="activePage === 'library' ? 'page' : undefined">动作库</a>
-        <a href="#/anatomy" :class="{ active: activePage === 'anatomy' }" :aria-current="activePage === 'anatomy' ? 'page' : undefined">肌肉解剖</a>
-        <a href="#/records" :class="{ active: activePage === 'records' }" :aria-current="activePage === 'records' ? 'page' : undefined">训练记录</a>
-        <a href="#/profile" :class="{ active: activePage === 'profile' }" :aria-current="activePage === 'profile' ? 'page' : undefined">账号设置</a>
-        <div class="user-area">
-          <span>{{ currentUser.displayName }}</span>
-          <button type="button" @click="logout">退出</button>
-        </div>
+        <a v-for="key in navPages" :key="key" :href="'#/' + key" :class="{ active: activePage === key }"
+          :aria-current="activePage === key ? 'page' : undefined">
+          <FitIcon :name="key" /><span>{{ pageInfo[key].label }}</span>
+        </a>
       </nav>
-    </header>
-
-    <main :class="{ 'standalone-main': activePage !== 'plans' }">
-    <section v-if="activePage === 'plans'" class="hero">
-      <p class="eyebrow">你的第一步，从一次训练开始</p>
-      <h1>用清晰的计划，<br /><span>记录每一次进步。</span></h1>
-      <p class="hero-copy">选择适合你的训练方案，记录重量、次数和组数，让训练成果有迹可循。</p>
-      <a class="primary-button" href="#/plans">浏览训练计划 <span>↓</span></a>
-
-      <div class="hero-metrics">
-        <div><strong>{{ stats?.workoutCount ?? 0 }}</strong><span>本周训练</span></div>
-        <div><strong>{{ stats?.streakDays ?? 0 }}</strong><span>连续天数</span></div>
-        <div><strong>{{ stats?.totalSets ?? 0 }}</strong><span>本周总组数</span></div>
+      <div class="identity">
+        <a href="#/profile"><b>{{ currentUser.displayName.slice(0,1) }}</b><span>{{ currentUser.displayName }}</span></a>
+        <button type="button" @click="logout" aria-label="退出登录" title="退出登录"><FitIcon name="logout" /></button>
       </div>
-    </section>
-
-    <section v-if="activePage !== 'plans'" class="page-titlebar">
-      <p class="eyebrow">FitPlan 训练空间</p>
-      <h1>{{ activePageInfo.title }}</h1>
+    </header>
+    <div class="workspace">
+    <main :class="{ 'standalone-main': activePage !== 'plans' }">
+    <section v-if="!selectedPlan && !editingWorkout && !customPlanOpen" class="workspace-title">
+      <div class="page-name">
+        <h1>{{ activePageInfo.title }}</h1></div>
+      <template v-if="activePage === 'plans'">
+        <a href="#/progress"><FitIcon name="progress" /> 本周 {{ stats?.workoutCount ?? 0 }} 次 · {{ stats?.totalSets ?? 0 }} 组</a>
+      </template>
+      <button v-if="activePage === 'library'" class="custom-plan-trigger" @click="showTheory = !showTheory">
+        <FitIcon name="book" />{{ showTheory ? '返回动作列表'  : '运动学基础' }}
+      </button>
+      <a v-if="activePage === 'records'" href="#/plans">开始训练 →</a>
     </section>
 
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
 
     <section v-if="activePage === 'progress'" class="section progress-section">
-      <div class="section-heading">
-        <div>
-          <p class="eyebrow">训练进度</p>
-          <h2>今天比昨天多做一点</h2>
-        </div>
-        <p>按近 7 天训练组数展示训练节奏，帮助发现停滞和恢复。</p>
-      </div>
 
       <div class="progress-board">
         <div class="progress-summary">
@@ -705,6 +716,7 @@ onBeforeUnmount(function () {
           <article><span>连续训练</span><strong>{{ stats?.streakDays ?? 0 }}</strong><small>天</small></article>
         </div>
 
+        <h2 class="chart-caption">近七天训练组数</h2>
         <div class="progress-chart" aria-label="近七天训练组数">
           <div
             v-for="day in progressDays"
@@ -724,85 +736,66 @@ onBeforeUnmount(function () {
       <EvidenceSources area="progress" />
     </section>
 
-    <section v-if="activePage === 'plans'" class="section">
-      <div class="section-heading plans-heading">
-        <div class="heading-copy">
-          <div>
-            <p class="eyebrow">训练计划</p>
-            <h2>从适合你的节奏开始</h2>
-          </div>
-          <button type="button" class="custom-plan-trigger" @click="openCustomPlan">
-            ＋ DIY 计划
-          </button>
-        </div>
-        <p>参考常见全身、分化与力量计划，也可以按胸、肩、背、腿、手臂和核心筛选。</p>
-      </div>
+    <section v-if="activePage === 'plans' && !selectedPlan" class="section">
+      <template v-if="!customPlanOpen">
 
-      <TrainingLogic />
-
-      <div class="plan-categories" role="tablist" aria-label="按训练部位筛选计划">
-        <button
-          v-for="category in planCategories"
-          :key="category.value"
-          type="button"
-          role="tab"
-          :aria-selected="selectedPlanCategory === category.value"
-          :class="{ active: selectedPlanCategory === category.value }"
-          @click="selectedPlanCategory = category.value"
-        >
-          {{ category.label }}
-        </button>
-      </div>
-
-      <div v-if="loading" class="loading-card">正在加载训练计划…</div>
-      <div v-else class="plan-grid">
-        <article
-          v-for="(plan, index) in filteredPlans"
-          :key="plan.id"
-          class="plan-card"
-          :class="{ featured: index === 0 && !plan.isCustom }"
-        >
-          <div class="plan-top">
-            <div class="plan-labels">
-              <span>{{ focusLabel(plan.focus) }}</span>
-              <span>{{ difficultyLabel(plan.difficulty) }}</span>
-              <span v-if="plan.isCustom" class="custom-tag">自定义</span>
+        <div v-if="loading" class="loading-card">正在加载训练计划…</div>
+        <div v-else class="plan-studio">
+          <div class="studio-intro">
+            <div>
+              <p class="studio-kicker">开始训练</p>
+              <h2>选择适合你的节奏。</h2>
+              <p>先选每周训练天数，再查看当天的安排。</p>
             </div>
-            <div class="plan-top-actions">
-              <b>{{ formatIndex(index) }}</b>
-              <button
-                v-if="plan.isCustom"
-                type="button"
-                class="custom-delete"
-                :aria-label="'删除' + plan.name"
-                @click="removeCustomPlan(plan.id)"
-              >
-                删除
+            <button type="button" class="studio-create" @click="openCustomPlan">
+              <FitIcon name="create" /> 自己设计 <span aria-hidden="true">↗</span>
+            </button>
+          </div>
+          <div class="split-picker" role="group" aria-label="选择训练方式">
+            <button v-for="plan in splitPlans" :key="plan?.slug" type="button"
+              :aria-pressed="chosenSplit === plan?.slug" :disabled="!plan"
+              :class="{ selected: chosenSplit === plan?.slug }"
+              @click="chosenSplit = plan!.slug">
+              <strong>{{ plan?.name ?? "加载中" }}</strong>
+              <span>{{ plan?.daysPerWeek ?? "—" }} 天 / 周</span>
+            </button>
+          </div>
+          <article v-if="featuredSplit" class="split-detail">
+            <div class="split-detail-heading">
+              <div><p class="studio-kicker">训练安排</p><h3>{{ featuredSplit.name }}</h3></div>
+              <p>每次约 {{ featuredSplit.estimatedMinutes }} 分钟</p>
+            </div>
+            <div class="day-picker" role="group" aria-label="选择训练日">
+              <button v-for="day in featuredSplit.daysPerWeek" :key="day" type="button"
+                :aria-pressed="chosenDay === day" :class="{ selected: chosenDay === day }"
+                @click="chosenDay = day">
+                <span>第 {{ day }} 天</span><strong>{{ dayLabel(featuredSplit, day) }}</strong>
               </button>
             </div>
-          </div>
-          <h3>{{ plan.name }}</h3>
-          <p>{{ plan.description }}</p>
-          <ul>
-            <li>每周 {{ plan.daysPerWeek }} 次训练</li>
-            <li>预计 {{ plan.estimatedMinutes }} 分钟</li>
-            <li>按组记录训练数据</li>
-          </ul>
-          <button type="button" @click="choosePlan(plan.id)">开始这个计划</button>
-        </article>
-      </div>
-
-      <div v-if="!loading && filteredPlans.length === 0" class="empty-card plan-empty">
-        <h3>这个分类还没有计划</h3>
-        <p>可以点击“DIY 计划”，自己组合动作后保存到这个分类。</p>
-      </div>
-
+            <div class="split-detail-footer">
+              <p>你可以在开始后直接填写重量、次数和组数。</p>
+              <button type="button" @click="startFeaturedDay">开始第 {{ chosenDay }} 天训练 <span aria-hidden="true">→</span></button>
+            </div>
+          </article>
+        </div>
+        <section v-if="filteredPlans.length" class="my-plans">
+          <h2>我的计划</h2>
+          <article v-for="plan in visibleRows(filteredPlans)" :key="plan.id">
+            <div><strong>{{ plan.name }}</strong><small>{{ focusLabel(plan.focus) }} · {{ plan.estimatedMinutes }} 分钟</small></div>
+            <button type="button" @click="choosePlan(plan.id)">开始训练</button>
+            <button type="button" class="delete-button" :aria-label="'删除' + plan.name" @click="removeCustomPlan(plan.id)">删除</button>
+          </article>
+          <ListPager v-model="page" :pages="pages" />
+        </section>
+      <TrainingLogic />
+      <EvidenceSources area="plans" />
+      </template>
       <section v-if="customPlanOpen" id="custom-plan-panel" class="custom-plan-panel">
         <div class="custom-plan-heading">
           <div>
-            <p class="eyebrow">DIY 训练计划</p>
+            <p class="eyebrow">自己设计</p>
             <h3>按自己的器械和目标组合动作</h3>
-            <p>设置训练部位、预计时长、动作和组数，保存后会出现在计划列表中。</p>
+            <p>设置训练部位、预计时长、动作和组数，保存后会出现在「我的计划」中。</p>
           </div>
           <button type="button" class="close-button" aria-label="关闭自定义计划" @click="customPlanOpen = false">×</button>
         </div>
@@ -840,11 +833,11 @@ onBeforeUnmount(function () {
               </label>
               <label>
                 组数
-                <input v-model.number="row.sets" type="number" min="1" max="20" required />
+                <CountInput v-model="row.sets" :max="20" />
               </label>
               <label>
                 每组次数
-                <input v-model.number="row.reps" type="number" min="1" max="100" required />
+                <CountInput v-model="row.reps" :max="100" />
               </label>
               <button
                 type="button"
@@ -866,19 +859,12 @@ onBeforeUnmount(function () {
           </div>
         </form>
       </section>
-      <EvidenceSources area="plans" />
+
     </section>
 
     <section v-if="activePage === 'library'" class="section library-section">
-      <div class="section-heading">
-        <div>
-          <p class="eyebrow">动作库</p>
-          <h2>先理解关节，再选择动作</h2>
-        </div>
-        <p>从关节动作和运动方向出发，理解每个动作为什么存在，再按部位与器械查找动作。</p>
-      </div>
 
-      <div v-if="activeKinesiologyModule" class="kinesiology-panel">
+      <div v-if="showTheory && activeKinesiologyModule" class="kinesiology-panel">
         <div class="kinesiology-heading">
           <div>
             <p class="eyebrow">运动学基础</p>
@@ -947,56 +933,56 @@ onBeforeUnmount(function () {
         </article>
       </div>
 
-      <div class="library-heading">
-        <div>
-          <p class="eyebrow">动作索引</p>
-          <h3>按名称、部位和器械查找</h3>
-        </div>
-        <p>每张动作卡都标出了主要关节动作，便于把动作放回运动学逻辑中。</p>
-      </div>
+      <template v-else>
 
       <div class="library-toolbar">
         <label class="search-field">
-          <span>搜索动作</span>
-          <input v-model.trim="exerciseQuery" type="search" placeholder="例如：深蹲、背部、无器械" />
+          <span>搜索动作</span><FitIcon name="search" />
+          <input v-model.trim="exerciseQuery" type="search" placeholder="搜索名称、部位或器械" />
         </label>
         <label>
           <span>训练部位</span>
           <select v-model="selectedMuscle">
-            <option v-for="group in muscleGroups" :key="group" :value="group">{{ group }}</option>
+            <option v-for="group in muscleGroups" :key="group" :value="group">{{ group === "全部" ? "全部部位" : group }}</option>
           </select>
         </label>
         <label>
           <span>器械</span>
           <select v-model="selectedEquipment">
             <option v-for="equipment in equipmentTypes" :key="equipment" :value="equipment">
-              {{ equipment }}
+              {{ equipment === "全部" ? "全部器械" : equipment }}
             </option>
           </select>
         </label>
       </div>
 
+      <div class="results-heading">
+        <strong>训练动作 <small>{{ filteredExercises.length }}</small></strong>
+        <button v-if="exerciseQuery || selectedMuscle !== '全部' || selectedEquipment !== '全部'"
+          @click="exerciseQuery = ''; selectedMuscle = selectedEquipment = '全部'">清空筛选</button>
+      </div>
       <div v-if="filteredExercises.length" class="exercise-library-grid">
-        <article v-for="exercise in filteredExercises" :key="exercise.id" class="exercise-card">
-          <div class="exercise-tags">
-            <span>{{ exercise.muscleGroup }}</span>
-            <span>{{ exercise.equipment }}</span>
-          </div>
-          <h3>{{ exercise.name }}</h3>
-          <div class="movement-tags">
-            <span v-for="tag in exercise.movementTags" :key="tag">{{ tag }}</span>
+        <article v-for="exercise in visibleRows(filteredExercises)" :key="exercise.id" class="exercise-card">
+          <div class="exercise-title">
+            <FitIcon :name="exercise.equipment === '无器械' ? 'body' : exercise.equipment.includes('哑铃') ? 'library' : 'machine'" />
+            <div><h3>{{ exercise.name }}</h3><small>{{ exercise.muscleGroup }} · {{ exercise.equipment }}</small></div>
           </div>
           <p>{{ exercise.instructions }}</p>
-          <div class="safety-note">
-            <strong>安全提示</strong>
-            <span>{{ exercise.safetyNotes }}</span>
-          </div>
+          <details>
+            <summary>要点与安全提示<FitIcon name="down" /></summary>
+            <div class="movement-tags">
+              <span v-for="tag in exercise.movementTags" :key="tag">{{ tag }}</span>
+            </div>
+            <div class="safety-note">{{ exercise.safetyNotes }}</div>
+          </details>
         </article>
       </div>
       <div v-else class="empty-card">
         <h3>没有找到匹配动作</h3>
         <p>尝试清空搜索词或切换筛选条件。</p>
       </div>
+      <ListPager v-model="page" :pages="pages" />
+      </template>
       <EvidenceSources area="library" />
     </section>
 
@@ -1026,7 +1012,7 @@ onBeforeUnmount(function () {
           :class="{ active: activeDay === day }"
           @click="activeDay = day"
         >
-          第 {{ day }} 天
+          第 {{ day }} 天 · {{ dayLabel(selectedPlan.plan, day) }}
         </button>
       </div>
 
@@ -1035,16 +1021,16 @@ onBeforeUnmount(function () {
           <legend><span>{{ formatIndex(index) }}</span>{{ item.exercise.name }}</legend>
           <p>{{ item.exercise.instructions }}</p>
           <div class="exercise-fields">
-            <label>重量（kg）<input v-model.number="draft[item.id].weightKg" type="number" min="0" step="0.5" /></label>
+            <WeightInput v-model="draft[item.id].weightKg" />
             <label v-if="item.targetSeconds === undefined">
               每组次数
-              <input v-model.number="draft[item.id].reps" type="number" min="1" max="1000" required />
+              <CountInput v-model="draft[item.id].reps" :max="1000" />
             </label>
             <label v-else>
               每组秒数
               <input v-model.number="draft[item.id].durationSeconds" type="number" min="1" max="36000" required />
             </label>
-            <label>组数<input v-model.number="draft[item.id].sets" type="number" min="1" max="20" required /></label>
+            <label>组数<CountInput v-model="draft[item.id].sets" :max="20" /></label>
           </div>
         </fieldset>
         <button class="save-button" type="submit" :disabled="saving">{{ saving ? "正在保存…" : "保存本次训练" }}</button>
@@ -1069,15 +1055,7 @@ onBeforeUnmount(function () {
         >
           <legend><span>{{ formatIndex(index) }}</span>{{ item.exerciseName }}</legend>
           <div class="exercise-fields">
-            <label>
-              重量（kg）
-              <input
-                v-model.number="editDraft[item.id ?? String(item.position)].weightKg"
-                type="number"
-                min="0"
-                step="0.5"
-              />
-            </label>
+            <WeightInput v-model="editDraft[item.id ?? String(item.position)].weightKg" />
             <label v-if="item.sets[0]?.setType === 'time'">
               每组秒数
               <input
@@ -1090,23 +1068,11 @@ onBeforeUnmount(function () {
             </label>
             <label v-else>
               每组次数
-              <input
-                v-model.number="editDraft[item.id ?? String(item.position)].reps"
-                type="number"
-                min="1"
-                max="1000"
-                required
-              />
+              <CountInput v-model="editDraft[item.id ?? String(item.position)].reps" :max="1000" />
             </label>
             <label>
               组数
-              <input
-                v-model.number="editDraft[item.id ?? String(item.position)].sets"
-                type="number"
-                min="1"
-                max="30"
-                required
-              />
+              <CountInput v-model="editDraft[item.id ?? String(item.position)].sets" :max="30" />
             </label>
           </div>
         </fieldset>
@@ -1116,20 +1082,16 @@ onBeforeUnmount(function () {
       </form>
     </section>
 
-    <section v-if="activePage === 'records'" class="section recent">
-      <div class="section-heading">
-        <div><p class="eyebrow">训练记录</p><h2>最近的训练</h2></div>
-        <p>记录由 API 返回，将来会保存到云端数据库中。</p>
-      </div>
+    <section v-if="activePage === 'records' && !editingWorkout" class="section recent">
 
       <div v-if="workouts.length === 0" class="empty-card">
-        <span>＋</span>
+        <FitIcon name="records" />
         <h3>还没有训练记录</h3>
         <p>选择一个训练计划，完成你的第一次记录。</p>
       </div>
 
       <div v-else class="record-list">
-        <article v-for="workout in workouts" :key="workout.id" class="record-card">
+        <article v-for="workout in visibleRows(workouts)" :key="workout.id" class="record-card">
           <div class="record-heading">
             <div>
               <p class="eyebrow">{{ formatDate(workout.performedAt) }}</p>
@@ -1143,19 +1105,19 @@ onBeforeUnmount(function () {
           <ul>
             <li v-for="exercise in workout.exercises" :key="exercise.id ?? exercise.exerciseName">
               <strong>{{ exercise.exerciseName }}</strong>
-              <span>{{ exercise.sets.length }} 组 × {{ exercise.sets[0]?.reps ?? "—" }} 次</span>
+              <span>
+                <template v-if="exercise.sets[0]?.weightKg != null">{{ exercise.sets[0].weightKg }} kg · </template>
+                {{ exercise.sets.length }} 组 × {{ exercise.sets[0]?.reps ?? "—" }} 次
+              </span>
             </li>
           </ul>
         </article>
       </div>
+      <ListPager v-model="page" :pages="pages" />
       <EvidenceSources area="records" />
     </section>
 
     <section v-if="activePage === 'profile'" class="section profile-section">
-      <div class="section-heading">
-        <div><p class="eyebrow">账号与数据</p><h2>管理你的训练空间</h2></div>
-        <p>昵称会显示在训练空间中。训练记录只能由当前账号访问。</p>
-      </div>
 
       <div class="settings-card">
         <div class="settings-block">
@@ -1194,5 +1156,6 @@ onBeforeUnmount(function () {
       <p>训练内容仅供一般健身参考，不替代医生或专业教练的建议。</p>
       <p>© 2026 FitPlan</p>
     </footer>
+    </div>
   </template>
 </template>

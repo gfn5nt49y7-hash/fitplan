@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import FitIcon from "./FitIcon.vue";
 import WorkoutSetEditor from "./WorkoutSetEditor.vue";
+import FreestyleWorkout from "./FreestyleWorkout.vue";
 import ListPager from "./ListPager.vue";
 import { watch, computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import type {
@@ -25,6 +26,8 @@ import { apiRequest, clearAccessToken, downloadWorkoutExport, getAccessToken } f
 import { createEditableSet, isEditableSet, toWorkoutSets, type EditableSet } from "./workout-draft";
 import { exerciseProgress, loggedExercises } from "./exercise-progress";
 import { bestForGoal, buildWeeklyReviews } from "./weekly-review";
+import { buildTrainingAnalysis } from "./training-analysis";
+import { freestyleDraftKey } from "./freestyle";
 
 interface PlanDetail {
   plan: PlanSummary;
@@ -84,6 +87,7 @@ const activePage = ref<AppPage>(pageFromHash());
 const selectedPlan = ref<PlanDetail | null>(null);
 const activeDay = ref(1);
 const editingWorkout = ref<WorkoutSession | null>(null);
+const freestyleOpen = ref(false);
 const loading = ref(true);
 const authLoading = ref(true);
 const saving = ref(false);
@@ -302,6 +306,9 @@ const progressMetricName = computed(() => selectedExerciseProgress.value.metric 
 const recentExercisePoints = computed(() => selectedExerciseProgress.value.points.slice(-8));
 const exerciseChartMax = computed(() => Math.max(1, ...recentExercisePoints.value.map((point) => point.value)));
 const weeklyReviews = computed(() => buildWeeklyReviews(workouts.value));
+const trainingAnalysis = computed(() => buildTrainingAnalysis(workouts.value, exercises.value));
+const analysisMaxVolume = computed(() => Math.max(1, ...trainingAnalysis.value.weeks.map((week) => week.volumeKgReps)));
+const analysisMaxMuscle = computed(() => Math.max(1, ...trainingAnalysis.value.muscleGroups.map((group) => group.sets)));
 const goalExerciseOptions = computed(() => {
   const options = new Map(exercises.value.map((exercise) => [exercise.id, exercise.name]));
   for (const exercise of progressExercises.value) options.set(exercise.key, exercise.name);
@@ -313,6 +320,22 @@ const goalUnit = computed(() => goals.value.exerciseGoal?.metric === "weight" ? 
   : goals.value.exerciseGoal?.metric === "duration" ? "秒" : "次");
 function weekLabel(start: Date) {
   return new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" }).format(start);
+}
+function openFreestyle() {
+  selectedPlan.value = null;
+  editingWorkout.value = null;
+  customPlanOpen.value = false;
+  freestyleOpen.value = true;
+  window.location.hash = "#/plans";
+  window.setTimeout(() => document.querySelector("#freestyle-workout")?.scrollIntoView({ behavior: "smooth" }), 30);
+}
+async function onFreestyleSaved(workout: WorkoutSession) {
+  workouts.value.unshift(workout);
+  freestyleOpen.value = false;
+  showNotice("自由训练已保存");
+  try { stats.value = await apiRequest<WeeklyStats>("/api/v1/stats/weekly"); }
+  catch { /* The workout is already saved. */ }
+  window.scrollTo(0, 0);
 }
 async function saveGoals() {
   const weeklyWorkouts = Number(goalWeeklyWorkouts.value);
@@ -420,6 +443,7 @@ async function logout() {
   page.value = 1;
   selectedPlan.value = null;
   editingWorkout.value = null;
+  freestyleOpen.value = false;
   storedDraft.value = null;
   stopRestTimer();
 }
@@ -455,6 +479,9 @@ async function deleteAccount() {
   try {
     await apiRequest<void>("/api/v1/auth/me", { method: "DELETE" });
     discardWorkoutDraft();
+    if (currentUser.value) {
+      try { window.localStorage.removeItem(freestyleDraftKey(currentUser.value.id)); } catch { /* Ignore. */ }
+    }
     clearAccessToken();
     currentUser.value = null;
     plans.value = [];
@@ -464,6 +491,7 @@ async function deleteAccount() {
     stats.value = null;
     selectedPlan.value = null;
     editingWorkout.value = null;
+    freestyleOpen.value = false;
     showNotice("账号已注销");
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "账号注销失败";
@@ -499,6 +527,7 @@ async function choosePlan(planId: string, day?: number) {
       draft[item.id] = saved?.entries[item.id] ?? createPlanDraft(item);
     });
     selectedPlan.value = detail;
+    freestyleOpen.value = false;
     activeDay.value = day ?? saved?.activeDay ?? detail.exercises[0]?.dayNumber ?? 1;
     if (saved) {
       restDurationSeconds.value = Math.max(15, Math.min(600, saved.restDurationSeconds || 90));
@@ -812,7 +841,7 @@ onBeforeUnmount(function () {
     </header>
     <div class="workspace">
     <main :class="{ 'standalone-main': activePage !== 'plans' }">
-    <section v-if="!selectedPlan && !editingWorkout && !customPlanOpen" class="workspace-title">
+    <section v-if="!selectedPlan && !editingWorkout && !customPlanOpen && !freestyleOpen" class="workspace-title">
       <div class="page-name">
         <h1>{{ activePageInfo.title }}</h1></div>
       <template v-if="activePage === 'plans'">
@@ -821,7 +850,7 @@ onBeforeUnmount(function () {
       <button v-if="activePage === 'library'" class="custom-plan-trigger" @click="showTheory = !showTheory">
         <FitIcon name="book" />{{ showTheory ? '返回动作列表'  : '运动学基础' }}
       </button>
-      <a v-if="activePage === 'records'" href="#/plans">开始训练 →</a>
+      <button v-if="activePage === 'records'" type="button" class="custom-plan-trigger" @click="openFreestyle">自由训练 →</button>
     </section>
 
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
@@ -871,6 +900,26 @@ onBeforeUnmount(function () {
           </article>
         </div>
         <p class="weekly-review-note">按周一至周日统计；新纪录指超过此前训练中的最佳正式组。</p>
+      </div>
+      <div class="analysis-card">
+        <div class="analysis-heading"><div><p class="studio-kicker">训练分析</p><h2>看清最近四周的积累。</h2></div><strong>{{ trainingAnalysis.totalVolumeKgReps.toLocaleString() }} <small>kg × 次</small></strong></div>
+        <p class="analysis-note">训练量按正式组的重量 × 次数计算；自重、计时和热身组不计入训练量。</p>
+        <div class="analysis-weeks" aria-label="最近四周训练量">
+          <div v-for="(week, index) in trainingAnalysis.weeks" :key="week.start.toISOString()" class="analysis-week">
+            <span>{{ index === 0 ? '本周' : weekLabel(week.start) }}</span>
+            <div class="analysis-track"><i :style="{ width: Math.max(week.volumeKgReps ? 5 : 0, week.volumeKgReps / analysisMaxVolume * 100) + '%' }"></i></div>
+            <strong>{{ Math.round(week.volumeKgReps).toLocaleString() }}</strong>
+          </div>
+        </div>
+        <div class="analysis-bottom">
+          <div><h3>肌群正式组</h3><p v-if="!trainingAnalysis.muscleGroups.length" class="analysis-empty">记录训练后会显示各肌群组数。</p>
+            <div v-for="group in trainingAnalysis.muscleGroups" :key="group.name" class="analysis-muscle"><span>{{ group.name }}</span><div class="analysis-track"><i :style="{ width: group.sets / analysisMaxMuscle * 100 + '%' }"></i></div><strong>{{ group.sets }} 组</strong></div>
+          </div>
+          <div><h3>进阶提示</h3><p v-if="!trainingAnalysis.insights.length" class="analysis-empty">同一动作记录两次后，这里会根据你的数据给出提示。</p>
+            <p v-for="insight in trainingAnalysis.insights" :key="insight.exerciseName" class="analysis-insight"><strong>{{ insight.exerciseName }}</strong><span>{{ insight.message }}</span></p>
+          </div>
+        </div>
+        <p class="analysis-note">提示仅供参考，训练重量和次数始终由你决定。</p>
       </div>
       <details class="progress-board">
         <summary>更多统计 · 近七天训练组数</summary>
@@ -926,7 +975,7 @@ onBeforeUnmount(function () {
       <EvidenceSources area="progress" />
     </section>
 
-    <section v-if="activePage === 'plans' && !selectedPlan" class="section">
+    <section v-if="activePage === 'plans' && !selectedPlan && !freestyleOpen" class="section">
       <template v-if="!customPlanOpen">
         <div v-if="storedDraft" class="draft-resume">
           <div><strong>有一份未完成的训练</strong><span>上次填写的组数和重量已保存在这台设备上。</span></div>
@@ -942,9 +991,12 @@ onBeforeUnmount(function () {
               <h2>选择适合你的节奏。</h2>
               <p>先选每周训练天数，再查看当天的安排。</p>
             </div>
-            <button type="button" class="studio-create" @click="openCustomPlan">
-              <FitIcon name="create" /> 自己设计 <span aria-hidden="true">↗</span>
-            </button>
+            <div class="studio-actions">
+              <button type="button" class="studio-create" @click="openFreestyle">自由训练 <span aria-hidden="true">→</span></button>
+              <button type="button" class="studio-create" @click="openCustomPlan">
+                <FitIcon name="create" /> 自己设计 <span aria-hidden="true">↗</span>
+              </button>
+            </div>
           </div>
           <div class="split-picker" role="group" aria-label="选择训练方式">
             <button v-for="plan in splitPlans" :key="plan?.slug" type="button"
@@ -1056,6 +1108,10 @@ onBeforeUnmount(function () {
       </section>
 
     </section>
+
+    <FreestyleWorkout v-if="activePage === 'plans' && freestyleOpen && currentUser"
+      :user-id="currentUser.id" :exercises="exercises" :workouts="workouts"
+      @saved="onFreestyleSaved" @close="freestyleOpen = false" />
 
     <section v-if="activePage === 'library'" class="section library-section">
 

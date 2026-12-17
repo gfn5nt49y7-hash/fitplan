@@ -6,6 +6,7 @@ import type {
   CreateCustomPlanRequest,
   CreateWorkoutSessionRequest,
   ExerciseSummary,
+  GoalSettings,
   KinesiologyModule,
   LoginRequest,
   PlanDifficulty,
@@ -333,6 +334,39 @@ export const prismaStore: FitPlanStore = {
       }
       throw error;
     }
+  },
+
+  async getGoals(userId: string): Promise<GoalSettings> {
+    const goal = await prisma.trainingGoal.findUnique({ where: { userId } });
+    return goal ? {
+      weeklyWorkouts: goal.weeklyWorkouts,
+      exerciseGoal: goal.exerciseKey && goal.exerciseName && goal.metric && goal.target
+        ? { key: goal.exerciseKey, name: goal.exerciseName,
+            metric: goal.metric as NonNullable<GoalSettings["exerciseGoal"]>["metric"],
+            target: goal.target.toNumber() }
+        : null
+    } : { weeklyWorkouts: 3, exerciseGoal: null };
+  },
+
+  async updateGoals(userId: string, input: GoalSettings): Promise<GoalSettings> {
+    await prisma.trainingGoal.upsert({
+      where: { userId },
+      create: {
+        userId, weeklyWorkouts: input.weeklyWorkouts,
+        exerciseKey: input.exerciseGoal?.key ?? null,
+        exerciseName: input.exerciseGoal?.name ?? null,
+        metric: input.exerciseGoal?.metric ?? null,
+        target: input.exerciseGoal?.target ?? null
+      },
+      update: {
+        weeklyWorkouts: input.weeklyWorkouts,
+        exerciseKey: input.exerciseGoal?.key ?? null,
+        exerciseName: input.exerciseGoal?.name ?? null,
+        metric: input.exerciseGoal?.metric ?? null,
+        target: input.exerciseGoal?.target ?? null
+      }
+    });
+    return input;
   },
 
   async deleteUser(userId: string) {

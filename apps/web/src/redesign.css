@@ -45,6 +45,34 @@ body{background:var(--paper);color:var(--ink)}
 .my-plans{background:white;border:1px solid var(--line);border-radius:20px;padding:18px 22px}
 .my-plans h2{margin:0 0 10px}
 .exercise-card,.record-card,.progress-board,.settings-card,.custom-plan-panel,.workout-panel{border:1px solid var(--line);box-shadow:none}
+.goals-card,.weekly-review{margin-bottom:22px;padding:clamp(20px,4vw,32px);border:1px solid var(--line);border-radius:20px;background:#fff}
+.progress-board>summary{cursor:pointer;font-size:.88rem;font-weight:700;color:#244bce}
+.progress-board:not([open]){padding:18px 24px}
+.progress-board[open]>summary{margin-bottom:22px}
+.goals-overview{display:flex;align-items:start;justify-content:space-between;gap:25px}
+.goals-overview h2{margin:8px 0;font-size:clamp(2rem,5vw,3rem);line-height:1;letter-spacing:-.06em}
+.goals-overview h2 small{font-size:1rem;font-weight:500;letter-spacing:0;color:var(--muted)}
+.goals-subtitle{margin:12px 0 0;color:var(--muted);font-size:.85rem}
+.goals-meter{height:8px;margin-top:24px;border-radius:20px;background:#edf1fa;overflow:hidden}
+.goals-meter span{display:block;height:100%;border-radius:20px;background:#3569ed;transition:width .2s ease}
+.goals-editor{width:min(300px,100%);position:relative}
+.goals-editor summary{list-style:none;padding:10px 16px;border:1px solid #cbd7fc;border-radius:12px;color:#244bce;font-size:.85rem;font-weight:700;cursor:pointer;text-align:center}
+.goals-editor summary::-webkit-details-marker{display:none}
+.goals-editor form{display:grid;gap:12px;margin-top:12px;padding:16px;border:1px solid var(--line);border-radius:14px;background:#fafbfc}
+.goals-editor label{display:grid;gap:6px;font-size:.78rem;color:var(--muted)}
+.goals-editor input,.goals-editor select{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink);font:inherit;font-size:.9rem}
+.goals-editor button{padding:11px;border:0;border-radius:10px;background:#3569ed;color:#fff;font-weight:700;cursor:pointer}
+.weekly-review-title{display:flex;align-items:baseline;gap:14px;margin-bottom:18px}
+.weekly-review-title h2{margin:0;font-size:1.35rem;letter-spacing:-.04em}
+.weekly-review-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.weekly-review-grid article{padding:18px;background:#f7f9fc;border-radius:14px}
+.weekly-review-grid span{font-size:.8rem;color:var(--muted)}
+.weekly-review-grid strong{display:block;margin:12px 0 8px;font-size:1.75rem;line-height:1;letter-spacing:-.05em}
+.weekly-review-grid strong small{font-size:.75rem;font-weight:500;letter-spacing:0;color:var(--muted)}
+.weekly-review-grid p{margin:4px 0;color:var(--muted);font-size:.74rem}
+.weekly-review-note{margin:14px 0 0;color:var(--muted);font-size:.74rem}
+@media(max-width:960px){.weekly-review-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:620px){.goals-overview{flex-direction:column}.goals-editor{width:100%}.weekly-review-grid{gap:8px}.weekly-review-grid article{padding:14px}}
 .exercise-progress-card{margin:22px 0;padding:clamp(20px,4vw,36px);border:1px solid var(--line);border-radius:20px;background:#fff}
 .exercise-progress-heading{display:flex;align-items:end;justify-content:space-between;gap:20px}
 .exercise-progress-heading h2{margin:5px 0 0;font-size:clamp(1.35rem,3vw,1.9rem);letter-spacing:-.04em}

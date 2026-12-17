@@ -19,6 +19,28 @@ const updateProfileSchema = z.object({
   displayName: z.string().trim().min(2).max(40)
 });
 
+const goalSettingsSchema = z.object({
+  weeklyWorkouts: z.number().int().min(1).max(7),
+  exerciseGoal: z.object({
+    key: z.string().trim().min(1).max(100),
+    name: z.string().trim().min(1).max(80),
+    metric: z.enum(["weight", "reps", "duration"]),
+    target: z.number().positive().max(36000)
+  }).nullable()
+}).superRefine((value, context) => {
+  const goal = value.exerciseGoal;
+  if (!goal) return;
+  if (goal.metric !== "duration" && goal.target > 1000) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["exerciseGoal", "target"], message: "目标数值过大" });
+  }
+  if (goal.metric !== "weight" && !Number.isInteger(goal.target)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["exerciseGoal", "target"], message: "次数和秒数应为整数" });
+  }
+  if (goal.metric === "weight" && Number(goal.target.toFixed(2)) !== goal.target) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["exerciseGoal", "target"], message: "重量最多保留两位小数" });
+  }
+});
+
 const workoutSetSchema = z
   .object({
     setNumber: z.number().int().min(1).max(30),
@@ -212,6 +234,22 @@ export function buildApp(options: FastifyServerOptions = {}) {
       return reply.status(401).send(failure("UNAUTHORIZED", "登录已失效，请重新登录", request.id));
     }
     return success(request.id, auth.user);
+  });
+
+  app.get("/api/v1/goals", async (request, reply) => {
+    const auth = await authenticate(request.headers.authorization);
+    if (!auth) return reply.status(401).send(failure("UNAUTHORIZED", "请先登录", request.id));
+    return success(request.id, await store.getGoals(auth.user.id));
+  });
+
+  app.put("/api/v1/goals", async (request, reply) => {
+    const auth = await authenticate(request.headers.authorization);
+    if (!auth) return reply.status(401).send(failure("UNAUTHORIZED", "请先登录", request.id));
+    const parsed = goalSettingsSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send(failure("VALIDATION_ERROR", "训练目标格式不正确", request.id));
+    }
+    return success(request.id, await store.updateGoals(auth.user.id, parsed.data));
   });
 
   app.get("/api/v1/plans", async (request) => {

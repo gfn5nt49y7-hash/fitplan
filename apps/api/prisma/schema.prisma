@@ -19,8 +19,22 @@ model User {
   sessions     Session[]
   workouts     WorkoutSession[]
   customPlans  Plan[]           @relation("CustomPlanOwner")
+  trainingGoal TrainingGoal?
 
   @@map("users")
+}
+
+model TrainingGoal {
+  userId         String   @id @map("user_id")
+  weeklyWorkouts Int      @default(3) @map("weekly_workouts")
+  exerciseKey    String?  @map("exercise_key")
+  exerciseName   String?  @map("exercise_name")
+  metric         String?
+  target         Decimal? @db.Decimal(8, 2)
+  updatedAt      DateTime @updatedAt @map("updated_at")
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("training_goals")
 }
 
 model Session {

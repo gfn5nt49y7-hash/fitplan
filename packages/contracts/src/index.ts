@@ -38,6 +38,18 @@ export interface UpdateProfileRequest {
   displayName: string;
 }
 
+export interface ExerciseGoal {
+  key: string;
+  name: string;
+  metric: "weight" | "reps" | "duration";
+  target: number;
+}
+
+export interface GoalSettings {
+  weeklyWorkouts: number;
+  exerciseGoal: ExerciseGoal | null;
+}
+
 export interface AuthSession {
   user: Profile;
   accessToken: string;

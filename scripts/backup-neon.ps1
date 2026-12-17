@@ -1,4 +1,4 @@
-param(
+﻿param(
   [string]$RepositoryPath = (Split-Path -Parent $PSScriptRoot),
   [string]$BackupDirectory = (Join-Path $env:USERPROFILE 'Documents\ChatGPT\健身管理系统\backups'),
   [string]$PostgresBin = (Join-Path $env:USERPROFILE 'tools\pg18\pgsql\bin')

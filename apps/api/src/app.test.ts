@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type {
   ApiSuccess,
   AuthSession,
+  GoalSettings,
   KinesiologyModule,
   PlannedExercise,
   PlanSummary,
@@ -40,6 +41,29 @@ afterEach(async function () {
 });
 
 describe("FitPlan API", function () {
+  it("saves goals per user and rejects invalid or unauthenticated changes", async function () {
+    const auth = { authorization: "Bearer " + accessToken };
+    const initial = await app.inject({ method: "GET", url: "/api/v1/goals", headers: auth });
+    expect(initial.json<ApiSuccess<GoalSettings>>().data).toEqual({ weeklyWorkouts: 3, exerciseGoal: null });
+
+    const settings: GoalSettings = {
+      weeklyWorkouts: 4,
+      exerciseGoal: { key: "exercise-bench", name: "哑铃卧推", metric: "weight", target: 22.5 }
+    };
+    const saved = await app.inject({ method: "PUT", url: "/api/v1/goals", headers: auth, payload: settings });
+    expect(saved.statusCode).toBe(200);
+    const reloaded = await app.inject({ method: "GET", url: "/api/v1/goals", headers: auth });
+    expect(reloaded.json<ApiSuccess<GoalSettings>>().data).toEqual(settings);
+
+    const another = await registerUser("目标测试用户");
+    const privateGoals = await app.inject({ method: "GET", url: "/api/v1/goals",
+      headers: { authorization: "Bearer " + another.accessToken } });
+    expect(privateGoals.json<ApiSuccess<GoalSettings>>().data.exerciseGoal).toBeNull();
+    expect((await app.inject({ method: "PUT", url: "/api/v1/goals", payload: settings })).statusCode).toBe(401);
+    expect((await app.inject({ method: "PUT", url: "/api/v1/goals", headers: auth,
+      payload: { ...settings, weeklyWorkouts: 8 } })).statusCode).toBe(400);
+  });
+
   it("returns the published training plans", async function () {
     const response = await app.inject({ method: "GET", url: "/api/v1/plans" });
     expect(response.statusCode).toBe(200);

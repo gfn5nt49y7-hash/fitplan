@@ -8,6 +8,7 @@ import type {
   CreateCustomPlanRequest,
   CreateWorkoutSessionRequest,
   ExerciseSummary,
+  GoalSettings,
   KinesiologyModule,
   PlannedExercise,
   PlanSummary,
@@ -23,6 +24,7 @@ import TrainingLogic from "./TrainingLogic.vue";
 import { apiRequest, clearAccessToken, downloadWorkoutExport, getAccessToken } from "./api";
 import { createEditableSet, isEditableSet, toWorkoutSets, type EditableSet } from "./workout-draft";
 import { exerciseProgress, loggedExercises } from "./exercise-progress";
+import { bestForGoal, buildWeeklyReviews } from "./weekly-review";
 
 interface PlanDetail {
   plan: PlanSummary;
@@ -71,6 +73,12 @@ const kinesiologyModules = ref<KinesiologyModule[]>([]);
 const activeKinesiologyId = ref<KinesiologyModule["id"]>("shoulder");
 const workouts = ref<WorkoutSession[]>([]);
 const stats = ref<WeeklyStats | null>(null);
+const goals = ref<GoalSettings>({ weeklyWorkouts: 3, exerciseGoal: null });
+const goalWeeklyWorkouts = ref(3);
+const goalExerciseKey = ref("");
+const goalMetric = ref<"weight" | "reps" | "duration">("weight");
+const goalTarget = ref<number | null>(null);
+const goalSaving = ref(false);
 const currentUser = ref<Profile | null>(null);
 const activePage = ref<AppPage>(pageFromHash());
 const selectedPlan = ref<PlanDetail | null>(null);
@@ -293,6 +301,41 @@ const progressMetricName = computed(() => selectedExerciseProgress.value.metric 
   : selectedExerciseProgress.value.metric === "duration" ? "最长持续时间" : "最多次数");
 const recentExercisePoints = computed(() => selectedExerciseProgress.value.points.slice(-8));
 const exerciseChartMax = computed(() => Math.max(1, ...recentExercisePoints.value.map((point) => point.value)));
+const weeklyReviews = computed(() => buildWeeklyReviews(workouts.value));
+const goalExerciseOptions = computed(() => {
+  const options = new Map(exercises.value.map((exercise) => [exercise.id, exercise.name]));
+  for (const exercise of progressExercises.value) options.set(exercise.key, exercise.name);
+  if (goals.value.exerciseGoal) options.set(goals.value.exerciseGoal.key, goals.value.exerciseGoal.name);
+  return [...options].map(([key, name]) => ({ key, name })).sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
+});
+const goalBest = computed(() => goals.value.exerciseGoal ? bestForGoal(workouts.value, goals.value.exerciseGoal) : 0);
+const goalUnit = computed(() => goals.value.exerciseGoal?.metric === "weight" ? "kg"
+  : goals.value.exerciseGoal?.metric === "duration" ? "秒" : "次");
+function weekLabel(start: Date) {
+  return new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" }).format(start);
+}
+async function saveGoals() {
+  const weeklyWorkouts = Number(goalWeeklyWorkouts.value);
+  const target = Number(goalTarget.value);
+  if (!Number.isInteger(weeklyWorkouts) || weeklyWorkouts < 1 || weeklyWorkouts > 7
+    || (goalExerciseKey.value && (!Number.isFinite(target) || target <= 0))) {
+    error.value = "请填写有效的训练目标";
+    return;
+  }
+  const selected = goalExerciseOptions.value.find((option) => option.key === goalExerciseKey.value);
+  const payload: GoalSettings = {
+    weeklyWorkouts,
+    exerciseGoal: selected ? { key: selected.key, name: selected.name, metric: goalMetric.value, target } : null
+  };
+  goalSaving.value = true;
+  error.value = "";
+  try {
+    goals.value = await apiRequest<GoalSettings>("/api/v1/goals", { method: "PUT", body: JSON.stringify(payload) });
+    showNotice("训练目标已保存");
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "训练目标保存失败";
+  } finally { goalSaving.value = false; }
+}
 function shortProgressDate(value: string) {
   return new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" }).format(new Date(value));
 }
@@ -301,12 +344,13 @@ async function loadData() {
   loading.value = true;
   error.value = "";
   try {
-    const [planData, exerciseData, kinesiologyData, workoutData, weeklyData] = await Promise.all([
+    const [planData, exerciseData, kinesiologyData, workoutData, weeklyData, goalData] = await Promise.all([
       apiRequest<PlanSummary[]>("/api/v1/plans"),
       apiRequest<ExerciseSummary[]>("/api/v1/exercises"),
       apiRequest<KinesiologyModule[]>("/api/v1/kinesiology"),
       apiRequest<WorkoutSession[]>("/api/v1/workouts"),
-      apiRequest<WeeklyStats>("/api/v1/stats/weekly")
+      apiRequest<WeeklyStats>("/api/v1/stats/weekly"),
+      apiRequest<GoalSettings>("/api/v1/goals")
     ]);
     plans.value = planData;
     exercises.value = exerciseData;
@@ -317,6 +361,11 @@ async function loadData() {
       "shoulder";
     workouts.value = workoutData;
     stats.value = weeklyData;
+    goals.value = goalData;
+    goalWeeklyWorkouts.value = goalData.weeklyWorkouts;
+    goalExerciseKey.value = goalData.exerciseGoal?.key ?? "";
+    goalMetric.value = goalData.exerciseGoal?.metric ?? "weight";
+    goalTarget.value = goalData.exerciseGoal?.target ?? null;
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "无法加载训练数据";
   } finally {
@@ -778,8 +827,53 @@ onBeforeUnmount(function () {
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
 
     <section v-if="activePage === 'progress'" class="section progress-section">
-
-      <div class="progress-board">
+      <div class="goals-card">
+        <div class="goals-overview">
+          <div>
+            <p class="studio-kicker">本周目标</p>
+            <h2>{{ weeklyReviews[0]?.workoutCount ?? 0 }} <small>/ {{ goals.weeklyWorkouts }} 次训练</small></h2>
+            <p v-if="goals.exerciseGoal" class="goals-subtitle">{{ goals.exerciseGoal.name }}：{{ goalBest || '尚无记录' }}{{ goalBest ? ' ' + goalUnit : '' }} / 目标 {{ goals.exerciseGoal.target }} {{ goalUnit }}</p>
+            <p v-else class="goals-subtitle">可以再添加一个重点动作目标。</p>
+          </div>
+          <details class="goals-editor">
+            <summary>设置目标</summary>
+            <form @submit.prevent="saveGoals">
+              <label>每周训练次数
+                <input v-model.number="goalWeeklyWorkouts" type="number" min="1" max="7" required />
+              </label>
+              <label>重点动作
+                <select v-model="goalExerciseKey"><option value="">暂不设置</option><option v-for="option in goalExerciseOptions" :key="option.key" :value="option.key">{{ option.name }}</option></select>
+              </label>
+              <template v-if="goalExerciseKey">
+                <label>目标类型
+                  <select v-model="goalMetric"><option value="weight">重量（kg）</option><option value="reps">次数</option><option value="duration">持续时间（秒）</option></select>
+                </label>
+                <label>目标数值
+                  <input v-model.number="goalTarget" type="number" :step="goalMetric === 'weight' ? '0.01' : '1'" :min="goalMetric === 'weight' ? 0.01 : 1" :max="goalMetric === 'duration' ? 36000 : 1000" required />
+                </label>
+              </template>
+              <button type="submit" :disabled="goalSaving">{{ goalSaving ? '保存中…' : '保存目标' }}</button>
+            </form>
+          </details>
+        </div>
+        <div class="goals-meter" role="progressbar" :aria-valuenow="Math.min(weeklyReviews[0]?.workoutCount ?? 0, goals.weeklyWorkouts)" :aria-valuemin="0" :aria-valuemax="goals.weeklyWorkouts" aria-label="本周训练次数目标进度">
+          <span :style="{ width: Math.min(100, (weeklyReviews[0]?.workoutCount ?? 0) / goals.weeklyWorkouts * 100) + '%' }"></span>
+        </div>
+      </div>
+      <div class="weekly-review">
+        <div class="weekly-review-title"><p class="studio-kicker">每周回顾</p><h2>最近四周</h2></div>
+        <div class="weekly-review-grid">
+          <article v-for="(week, index) in weeklyReviews" :key="week.start.toISOString()">
+            <span>{{ index === 0 ? '本周' : weekLabel(week.start) + ' 起' }}</span>
+            <strong>{{ week.workoutCount }} <small>{{ index === 0 ? '/ ' + goals.weeklyWorkouts + ' 次' : '次训练' }}</small></strong>
+            <p>{{ week.workingSets }} 个正式组 · {{ week.durationMinutes }} 分钟</p>
+            <p>{{ week.newRecords }} 个新纪录</p>
+          </article>
+        </div>
+        <p class="weekly-review-note">按周一至周日统计；新纪录指超过此前训练中的最佳正式组。</p>
+      </div>
+      <details class="progress-board">
+        <summary>更多统计 · 近七天训练组数</summary>
         <div class="progress-summary">
           <article><span>本周训练</span><strong>{{ stats?.workoutCount ?? 0 }}</strong><small>次</small></article>
           <article><span>本周总组数</span><strong>{{ stats?.totalSets ?? 0 }}</strong><small>组</small></article>
@@ -803,7 +897,7 @@ onBeforeUnmount(function () {
             <small>{{ day.label }}</small>
           </div>
         </div>
-      </div>
+      </details>
       <div class="exercise-progress-card">
         <div class="exercise-progress-heading">
           <div><p class="studio-kicker">动作进步</p><h2>看见每一次积累。</h2></div>

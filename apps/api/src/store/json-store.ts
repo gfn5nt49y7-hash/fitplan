@@ -13,6 +13,7 @@ import type {
   CreateCustomPlanRequest,
   CreateWorkoutSessionRequest,
   ExerciseSummary,
+  GoalSettings,
   KinesiologyModule,
   LoginRequest,
   PlannedExercise,
@@ -525,6 +526,7 @@ const sessions = new Map<string, SessionRecord>();
 const workoutsByUser = new Map<string, WorkoutSession[]>();
 const customPlansByUser = new Map<string, PlanSummary[]>();
 const customPlanExercisesByUser = new Map<string, PlannedExercise[]>();
+const goalsByUser = new Map<string, GoalSettings>();
 
 interface PersistedStore {
   version: 1;
@@ -534,6 +536,7 @@ interface PersistedStore {
   workouts: Array<[string, WorkoutSession[]]>;
   customPlans: Array<[string, PlanSummary[]]>;
   customPlanExercises: Array<[string, PlannedExercise[]]>;
+  goals?: Array<[string, GoalSettings]>;
 }
 
 const moduleDirectory = dirname(fileURLToPath(import.meta.url));
@@ -560,7 +563,8 @@ function persistStore(): void {
     })),
     workouts: Array.from(workoutsByUser.entries()),
     customPlans: Array.from(customPlansByUser.entries()),
-    customPlanExercises: Array.from(customPlanExercisesByUser.entries())
+    customPlanExercises: Array.from(customPlanExercisesByUser.entries()),
+    goals: Array.from(goalsByUser.entries())
   };
 
   mkdirSync(dirname(dataFile), { recursive: true });
@@ -591,6 +595,9 @@ function loadPersistedStore(): void {
     }
     for (const [planId, plannedExercises] of snapshot.customPlanExercises ?? []) {
       customPlanExercisesByUser.set(planId, plannedExercises);
+    }
+    for (const [userId, goals] of snapshot.goals ?? []) {
+      goalsByUser.set(userId, goals);
     }
     for (const session of snapshot.sessions ?? []) {
       const expiresAt = new Date(session.expiresAt);
@@ -788,12 +795,23 @@ function updateProfile(userId: string, input: UpdateProfileRequest): Profile | u
   return getProfile(userId);
 }
 
+function getGoals(userId: string): GoalSettings {
+  return clone(goalsByUser.get(userId) ?? { weeklyWorkouts: 3, exerciseGoal: null });
+}
+
+function updateGoals(userId: string, input: GoalSettings): GoalSettings {
+  goalsByUser.set(userId, clone(input));
+  persistStore();
+  return clone(input);
+}
+
 function deleteUser(userId: string): boolean {
   const user = usersById.get(userId);
   if (!user) return false;
   usersById.delete(userId);
   usersByEmail.delete(user.email);
   workoutsByUser.delete(userId);
+  goalsByUser.delete(userId);
   for (const plan of customPlansByUser.get(userId) ?? []) {
     customPlanExercisesByUser.delete(plan.id);
   }
@@ -923,6 +941,8 @@ export const jsonStore: FitPlanStore = {
   deleteSession,
   getProfile: (userId: string) => clone(getProfile(userId)),
   updateProfile,
+  getGoals,
+  updateGoals,
   deleteUser,
   listPlans,
   getPlan,

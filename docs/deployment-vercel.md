@@ -11,6 +11,7 @@
 ### 独立备份（2026-12-16 启用）
 
 - 本机 Windows 任务 `FitPlan-Neon-Daily-Backup` 每天 20:00 运行 `scripts/backup-neon.ps1`，将 Neon 数据库导出到本机 `Documents/ChatGPT/健身管理系统/backups`。脚本使用 PostgreSQL 18 的直连地址，检查归档并保存 SHA-256，保留最近 30 份定时备份。
+- 任务执行程序使用 `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`；备份脚本保存为带 UTF-8 BOM 的文件，以便 Windows PowerShell 正确识别中文目录。不要改成 Codex 安装目录下随版本变化的 `pwsh.exe` 路径。
 - 手动执行和任务计划程序执行均已成功；生成的备份已在隔离的 PostgreSQL 18 数据库中恢复核对。运行记录见备份目录的 `backup-history.log`。
 - 任务依赖这台电脑和当前用户登录；电脑长期关机时备份会延迟。上线正式运营前应改用不依赖个人电脑的定时执行环境和私有备份存储。
 - 旧本机数据库及阶段一前备份有 2 个账号、7 个会话，但没有训练记录或自定义计划；未直接将旧账号凭据并入线上数据库。

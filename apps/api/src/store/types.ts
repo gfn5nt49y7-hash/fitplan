@@ -13,7 +13,9 @@ import type {
   RegisterRequest,
   UpdateProfileRequest,
   WeeklyStats,
-  WorkoutSession
+  WorkoutSession,
+  CloudWorkoutDraft,
+  WorkoutDraftKind
 } from "@fitplan/contracts";
 
 /**
@@ -55,6 +57,9 @@ export interface FitPlanStore {
   getExercises(userId?: string): MaybePromise<ExerciseSummary[]>;
   createCustomExercise(userId: string, input: CreateCustomExerciseRequest): MaybePromise<ExerciseSummary>;
   deleteCustomExercise(userId: string, exerciseId: string): MaybePromise<"deleted" | "in_use" | "not_found">;
+  getWorkoutDraft(userId: string, kind: WorkoutDraftKind): MaybePromise<CloudWorkoutDraft>;
+  putWorkoutDraft(userId: string, kind: WorkoutDraftKind, expectedRevision: number,
+    data: unknown | null): MaybePromise<{ draft: CloudWorkoutDraft; conflict: boolean }>;
   getKinesiologyModules(): MaybePromise<KinesiologyModule[]>;
 
   listWorkouts(userId: string): MaybePromise<WorkoutSession[]>;

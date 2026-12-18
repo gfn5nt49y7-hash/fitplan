@@ -16,7 +16,9 @@ import type {
   PlanSummary,
   Profile,
   WeeklyStats,
-  WorkoutSession
+  WorkoutSession,
+  CloudWorkoutDraft,
+  WorkoutDraftKind
 } from "@fitplan/contracts";
 import type { WorkoutSet } from "@fitplan/contracts";
 import AuthView from "./AuthView.vue";
@@ -28,7 +30,7 @@ import { createEditableSet, isEditableSet, toWorkoutSets, type EditableSet } fro
 import { exerciseProgress, loggedExercises } from "./exercise-progress";
 import { bestForGoal, buildWeeklyReviews } from "./weekly-review";
 import { buildTrainingAnalysis } from "./training-analysis";
-import { freestyleDraftKey } from "./freestyle";
+import { draftSync } from "./draft-sync";
 
 interface PlanDetail {
   plan: PlanSummary;
@@ -111,6 +113,9 @@ const customRows = ref([
 const draft = reactive<Record<string, DraftEntry>>({});
 const editDraft = reactive<Record<string, DraftEntry>>({});
 const storedDraft = ref<SavedWorkoutDraft | null>(null);
+const draftStatus = reactive<Record<WorkoutDraftKind, "synced" | "pending" | "conflict">>({ plan: "pending", freestyle: "pending" });
+const draftConflict = reactive<Record<WorkoutDraftKind, CloudWorkoutDraft | null>>({ plan: null, freestyle: null });
+const draftKinds: WorkoutDraftKind[] = ["plan", "freestyle"];
 const restDurationSeconds = ref(90);
 const restEndsAt = ref<number | null>(null);
 const timerNow = ref(Date.now());
@@ -148,6 +153,7 @@ function persistWorkoutDraft() {
   };
   try { window.localStorage.setItem(draftKey(value.userId), JSON.stringify(value)); storedDraft.value = value; }
   catch { /* Storage may be unavailable in private browsing. */ }
+  draftSync.save("plan", value);
 }
 function discardWorkoutDraft() {
   if (currentUser.value) {
@@ -155,6 +161,7 @@ function discardWorkoutDraft() {
   }
   storedDraft.value = null;
   stopRestTimer();
+  draftSync.save("plan", null);
 }
 watch([draft, activeDay, restDurationSeconds, restEndsAt], persistWorkoutDraft, { deep: true });
 
@@ -419,6 +426,36 @@ async function loadData() {
   }
 }
 
+async function startDraftSync(userId: string) {
+  draftConflict.plan = null;
+  draftConflict.freestyle = null;
+  await draftSync.start(userId, {
+    updated(kind) {
+      if (kind === "plan") {
+        storedDraft.value = readStoredDraft(userId);
+        if (selectedPlan.value) {
+          selectedPlan.value = null;
+          showNotice("云端训练草稿已更新，可重新打开继续填写");
+        }
+      } else if (freestyleOpen.value) {
+        freestyleOpen.value = false;
+        showNotice("云端自由训练草稿已更新，可重新打开继续填写");
+      }
+    },
+    conflict(kind, remote) { draftConflict[kind] = remote; },
+    status(kind, status) { draftStatus[kind] = status; }
+  });
+}
+
+function resolveDraftConflict(kind: WorkoutDraftKind, choice: "local" | "cloud") {
+  if (choice === "cloud") {
+    if (kind === "plan") selectedPlan.value = null;
+    else freestyleOpen.value = false;
+  }
+  draftSync.resolve(kind, choice);
+  draftConflict[kind] = null;
+}
+
 async function restoreSession() {
   authLoading.value = true;
   if (!getAccessToken()) {
@@ -431,7 +468,7 @@ async function restoreSession() {
     currentUser.value = await apiRequest<Profile>("/api/v1/auth/me");
     profileName.value = currentUser.value.displayName;
     storedDraft.value = readStoredDraft(currentUser.value.id);
-    await loadData();
+    await Promise.all([loadData(), startDraftSync(currentUser.value.id)]);
   } catch (_cause) {
     clearAccessToken();
     currentUser.value = null;
@@ -446,15 +483,17 @@ async function handleAuthenticated(session: AuthSession) {
   profileName.value = session.user.displayName;
   storedDraft.value = readStoredDraft(session.user.id);
   authLoading.value = false;
-  await loadData();
+  await Promise.all([loadData(), startDraftSync(session.user.id)]);
 }
 
 async function logout() {
+  await draftSync.syncNow();
   try {
     await apiRequest<void>("/api/v1/auth/logout", { method: "POST" });
   } catch (_cause) {
     // The local session should still be cleared if the server session expired.
   }
+  draftSync.stop();
   clearAccessToken();
   currentUser.value = null;
   plans.value = [];
@@ -501,10 +540,12 @@ async function deleteAccount() {
   if (!window.confirm("确定注销账号并删除全部训练记录吗？此操作不可恢复。")) return;
   try {
     await apiRequest<void>("/api/v1/auth/me", { method: "DELETE" });
-    discardWorkoutDraft();
     if (currentUser.value) {
-      try { window.localStorage.removeItem(freestyleDraftKey(currentUser.value.id)); } catch { /* Ignore. */ }
+      draftSync.stop();
+      draftSync.clearLocalForDeletedAccount(currentUser.value.id);
     }
+    storedDraft.value = null;
+    stopRestTimer();
     clearAccessToken();
     currentUser.value = null;
     plans.value = [];
@@ -912,6 +953,15 @@ onBeforeUnmount(function () {
     </section>
 
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
+    <div v-for="kind in draftKinds" :key="kind">
+      <div v-if="draftConflict[kind]" class="draft-conflict" role="alert">
+        <div><strong>{{ kind === 'plan' ? '计划训练' : '自由训练' }}草稿在另一台设备更新了</strong><p>本机和云端的内容不同。请选择要继续使用的版本；选择前两份内容都会保留。</p></div>
+        <div class="draft-conflict-actions">
+          <button type="button" @click="resolveDraftConflict(kind, 'cloud')">{{ draftConflict[kind]?.data ? '使用云端草稿' : '接受云端删除' }}</button>
+          <button type="button" @click="resolveDraftConflict(kind, 'local')">保留本机草稿</button>
+        </div>
+      </div>
+    </div>
 
     <section v-if="activePage === 'progress'" class="section progress-section">
       <div class="goals-card">
@@ -1036,9 +1086,9 @@ onBeforeUnmount(function () {
     <section v-if="activePage === 'plans' && !selectedPlan && !freestyleOpen" class="section">
       <template v-if="!customPlanOpen">
         <div v-if="storedDraft" class="draft-resume">
-          <div><strong>有一份未完成的训练</strong><span>上次填写的组数和重量已保存在这台设备上。</span></div>
+          <div><strong>有一份未完成的训练</strong><span>{{ draftStatus.plan === 'synced' ? '草稿已同步到云端，可以在其他设备继续。' : draftStatus.plan === 'conflict' ? '草稿有版本冲突，请先选择保留的版本。' : '草稿已保存在本机，联网后会同步。' }}</span></div>
           <button type="button" @click="choosePlan(storedDraft.planId)">继续训练</button>
-          <button type="button" class="draft-discard" @click="discardWorkoutDraft">放弃草稿</button>
+          <button type="button" class="draft-discard" @click="discardWorkoutDraft()">放弃草稿</button>
         </div>
 
         <div v-if="loading" class="loading-card">正在加载训练计划…</div>
@@ -1168,7 +1218,7 @@ onBeforeUnmount(function () {
     </section>
 
     <FreestyleWorkout v-if="activePage === 'plans' && freestyleOpen && currentUser"
-      :user-id="currentUser.id" :exercises="exercises" :workouts="workouts"
+      :user-id="currentUser.id" :exercises="exercises" :workouts="workouts" :sync-status="draftStatus.freestyle"
       @saved="onFreestyleSaved" @close="freestyleOpen = false" @create-exercise="customExerciseOpen = true" />
 
     <section v-if="activePage === 'library'" class="section library-section">
@@ -1308,6 +1358,7 @@ onBeforeUnmount(function () {
           <p class="eyebrow">今日训练</p>
           <h2>{{ selectedPlan.plan.name }}</h2>
           <p>逐组填写重量和次数，完成一组即可开始休息计时。保存时会记录表单中的所有组。</p>
+          <p class="draft-sync-note">{{ draftStatus.plan === 'synced' ? '草稿已同步到云端' : draftStatus.plan === 'conflict' ? '请先处理草稿版本冲突' : '草稿已存本机，等待同步' }}</p>
         </div>
         <button type="button" class="close-button" aria-label="关闭训练表单" @click="selectedPlan = null">×</button>
       </div>

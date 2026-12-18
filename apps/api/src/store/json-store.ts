@@ -23,7 +23,9 @@ import type {
   RegisterRequest,
   UpdateProfileRequest,
   WeeklyStats,
-  WorkoutSession
+  WorkoutSession,
+  CloudWorkoutDraft,
+  WorkoutDraftKind
 } from "@fitplan/contracts";
 import { kinesiologyModules } from "../kinesiology.js";
 import type { FitPlanStore } from "./types.js";
@@ -529,6 +531,7 @@ const customPlansByUser = new Map<string, PlanSummary[]>();
 const customPlanExercisesByUser = new Map<string, PlannedExercise[]>();
 const customExercisesByUser = new Map<string, ExerciseSummary[]>();
 const goalsByUser = new Map<string, GoalSettings>();
+const workoutDraftsByUser = new Map<string, CloudWorkoutDraft>();
 
 interface PersistedStore {
   version: 1;
@@ -540,6 +543,7 @@ interface PersistedStore {
   customPlanExercises: Array<[string, PlannedExercise[]]>;
   customExercises?: Array<[string, ExerciseSummary[]]>;
   goals?: Array<[string, GoalSettings]>;
+  workoutDrafts?: Array<[string, CloudWorkoutDraft]>;
 }
 
 const moduleDirectory = dirname(fileURLToPath(import.meta.url));
@@ -568,7 +572,8 @@ function persistStore(): void {
     customPlans: Array.from(customPlansByUser.entries()),
     customPlanExercises: Array.from(customPlanExercisesByUser.entries()),
     customExercises: Array.from(customExercisesByUser.entries()),
-    goals: Array.from(goalsByUser.entries())
+    goals: Array.from(goalsByUser.entries()),
+    workoutDrafts: Array.from(workoutDraftsByUser.entries())
   };
 
   mkdirSync(dirname(dataFile), { recursive: true });
@@ -606,6 +611,7 @@ function loadPersistedStore(): void {
     for (const [userId, goals] of snapshot.goals ?? []) {
       goalsByUser.set(userId, goals);
     }
+    for (const [key, draft] of snapshot.workoutDrafts ?? []) workoutDraftsByUser.set(key, draft);
     for (const session of snapshot.sessions ?? []) {
       const expiresAt = new Date(session.expiresAt);
       if (expiresAt.getTime() > Date.now()) {
@@ -699,6 +705,21 @@ function findAccessibleExercise(userId: string, exerciseId: string): ExerciseSum
 
 function getExercises(userId?: string): ExerciseSummary[] {
   return clone(exercises.concat(userId ? customExercisesByUser.get(userId) ?? [] : []));
+}
+
+function draftMapKey(userId: string, kind: WorkoutDraftKind) { return userId + ":" + kind; }
+function getWorkoutDraft(userId: string, kind: WorkoutDraftKind): CloudWorkoutDraft {
+  return clone(workoutDraftsByUser.get(draftMapKey(userId, kind))
+    ?? { kind, revision: 0, data: null, updatedAt: null });
+}
+function putWorkoutDraft(userId: string, kind: WorkoutDraftKind, expectedRevision: number, data: unknown | null) {
+  const current = getWorkoutDraft(userId, kind);
+  if (current.revision !== expectedRevision) return { draft: current, conflict: true };
+  const draft: CloudWorkoutDraft = { kind, revision: current.revision + 1,
+    data: clone(data), updatedAt: new Date().toISOString() };
+  workoutDraftsByUser.set(draftMapKey(userId, kind), draft);
+  persistStore();
+  return { draft: clone(draft), conflict: false };
 }
 
 function createCustomExercise(userId: string, input: CreateCustomExerciseRequest): ExerciseSummary {
@@ -847,6 +868,8 @@ function deleteUser(userId: string): boolean {
   usersByEmail.delete(user.email);
   workoutsByUser.delete(userId);
   goalsByUser.delete(userId);
+  workoutDraftsByUser.delete(draftMapKey(userId, "plan"));
+  workoutDraftsByUser.delete(draftMapKey(userId, "freestyle"));
   customExercisesByUser.delete(userId);
   for (const plan of customPlansByUser.get(userId) ?? []) {
     customPlanExercisesByUser.delete(plan.id);
@@ -985,6 +1008,8 @@ export const jsonStore: FitPlanStore = {
   createCustomPlan,
   deleteCustomPlan,
   getExercises,
+  getWorkoutDraft,
+  putWorkoutDraft,
   createCustomExercise,
   deleteCustomExercise,
   getKinesiologyModules,

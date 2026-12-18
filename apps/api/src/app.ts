@@ -113,6 +113,38 @@ const createCustomExerciseSchema = z.object({
   safetyNotes: z.string().trim().max(500).optional()
 });
 
+const editableDraftSetSchema = z.object({
+  key: z.string().min(1).max(80),
+  setType: z.enum(["weight_reps", "bodyweight", "time"]),
+  isWarmup: z.boolean(),
+  weightKg: z.string().max(40),
+  reps: z.number().int().min(1).max(1000),
+  durationSeconds: z.number().int().min(1).max(36000),
+  rpe: z.number().min(1).max(10).optional(),
+  completed: z.boolean()
+});
+const draftSetsSchema = z.array(editableDraftSetSchema).min(1).max(30);
+const planDraftSchema = z.object({
+  version: z.literal(1), userId: z.string().min(1), planId: z.string().min(1),
+  activeDay: z.number().int().min(1).max(14),
+  entries: z.record(z.object({ sets: draftSetsSchema, replacementExerciseId: z.string().optional() }))
+    .refine((value) => Object.keys(value).length <= 100),
+  savedAt: z.number().finite(),
+  restDurationSeconds: z.number().int().min(15).max(600),
+  restEndsAt: z.number().finite().nullable()
+});
+const freestyleDraftSchema = z.object({
+  version: z.literal(1), userId: z.string().min(1),
+  entries: z.array(z.object({ key: z.string().min(1), exerciseId: z.string().min(1),
+    exerciseName: z.string().min(1).max(80), setType: z.enum(["weight_reps", "bodyweight", "time"]),
+    sets: draftSetsSchema })).max(50),
+  durationMinutes: z.number().int().min(1).max(1440),
+  restDurationSeconds: z.number().int().min(15).max(600),
+  restEndsAt: z.number().finite().nullable(),
+  savedAt: z.number().finite().optional()
+});
+const putDraftSchema = z.object({ expectedRevision: z.number().int().min(0).max(2147483647), data: z.unknown() });
+
 function success<T>(requestId: string, data: T): ApiSuccess<T> {
   return { data, requestId };
 }
@@ -328,6 +360,39 @@ export function buildApp(options: FastifyServerOptions = {}) {
     if (result === "not_found") return reply.status(404).send(failure("EXERCISE_NOT_FOUND", "自定义动作不存在", request.id));
     if (result === "in_use") return reply.status(409).send(failure("EXERCISE_IN_USE", "该动作已用于自定义计划，请先删除相关计划", request.id));
     return reply.status(204).send();
+  });
+
+  app.get<{ Params: { kind: string } }>("/api/v1/drafts/:kind", async (request, reply) => {
+    const auth = await authenticate(request.headers.authorization);
+    if (!auth) return reply.status(401).send(failure("UNAUTHORIZED", "请先登录", request.id));
+    if (request.params.kind !== "plan" && request.params.kind !== "freestyle") {
+      return reply.status(404).send(failure("DRAFT_NOT_FOUND", "草稿类型不存在", request.id));
+    }
+    return success(request.id, await store.getWorkoutDraft(auth.user.id, request.params.kind));
+  });
+
+  app.put<{ Params: { kind: string } }>("/api/v1/drafts/:kind", async (request, reply) => {
+    const auth = await authenticate(request.headers.authorization);
+    if (!auth) return reply.status(401).send(failure("UNAUTHORIZED", "请先登录", request.id));
+    const kind = request.params.kind;
+    if (kind !== "plan" && kind !== "freestyle") {
+      return reply.status(404).send(failure("DRAFT_NOT_FOUND", "草稿类型不存在", request.id));
+    }
+    const parsed = putDraftSchema.safeParse(request.body);
+    if (!parsed.success || !request.body || typeof request.body !== "object" || !("data" in request.body)) {
+      return reply.status(400).send(failure("VALIDATION_ERROR", "草稿格式不正确", request.id));
+    }
+    const data = parsed.data.data;
+    const validated = data === null ? null : (kind === "plan" ? planDraftSchema : freestyleDraftSchema).safeParse(data);
+    if (validated !== null && (!validated.success || validated.data.userId !== auth.user.id)) {
+      return reply.status(400).send(failure("VALIDATION_ERROR", "草稿格式不正确", request.id));
+    }
+    const result = await store.putWorkoutDraft(auth.user.id, kind, parsed.data.expectedRevision,
+      validated === null ? null : validated.data);
+    if (result.conflict) return reply.status(409).send({
+      ...failure("DRAFT_CONFLICT", "云端草稿已在其他设备更新", request.id), current: result.draft
+    });
+    return success(request.id, result.draft);
   });
 
   app.get("/api/v1/kinesiology", async (request) =>

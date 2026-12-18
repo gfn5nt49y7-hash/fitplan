@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type {
   ApiSuccess,
   AuthSession,
+  CloudWorkoutDraft,
   ExerciseSummary,
   GoalSettings,
   KinesiologyModule,
@@ -42,6 +43,46 @@ afterEach(async function () {
 });
 
 describe("FitPlan API", function () {
+  it("syncs account drafts with revisions and protects newer edits and deletions", async function () {
+    const auth = { authorization: "Bearer " + accessToken };
+    const profile = (await app.inject({ method: "GET", url: "/api/v1/auth/me", headers: auth }))
+      .json<ApiSuccess<Profile>>().data;
+    const set = { key: randomUUID(), setType: "weight_reps", isWarmup: false, weightKg: "42.5",
+      reps: 8, durationSeconds: 30, completed: false };
+    const data = { version: 1, userId: profile.id, planId: "plan-three-days", activeDay: 1,
+      entries: { "plan-exercise": { sets: [set] } }, savedAt: Date.now(),
+      restDurationSeconds: 90, restEndsAt: null };
+    expect((await app.inject({ method: "GET", url: "/api/v1/drafts/plan" })).statusCode).toBe(401);
+    const empty = await app.inject({ method: "GET", url: "/api/v1/drafts/plan", headers: auth });
+    expect(empty.json<ApiSuccess<CloudWorkoutDraft>>().data).toMatchObject({ revision: 0, data: null });
+    const first = await app.inject({ method: "PUT", url: "/api/v1/drafts/plan", headers: auth,
+      payload: { expectedRevision: 0, data } });
+    expect(first.statusCode).toBe(200);
+    expect(first.json<ApiSuccess<CloudWorkoutDraft>>().data.revision).toBe(1);
+    const other = await registerUser("另一个草稿用户");
+    const otherAuth = { authorization: "Bearer " + other.accessToken };
+    const privateRead = await app.inject({ method: "GET", url: "/api/v1/drafts/plan", headers: otherAuth });
+    expect(privateRead.json<ApiSuccess<CloudWorkoutDraft>>().data.data).toBeNull();
+    expect((await app.inject({ method: "PUT", url: "/api/v1/drafts/plan", headers: otherAuth,
+      payload: { expectedRevision: 0, data } })).statusCode).toBe(400);
+    const stale = await app.inject({ method: "PUT", url: "/api/v1/drafts/plan", headers: auth,
+      payload: { expectedRevision: 0, data: { ...data, savedAt: data.savedAt + 1 } } });
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json<{ current: CloudWorkoutDraft }>().current.revision).toBe(1);
+    const clear = await app.inject({ method: "PUT", url: "/api/v1/drafts/plan", headers: auth,
+      payload: { expectedRevision: 1, data: null } });
+    expect(clear.statusCode).toBe(200);
+    expect(clear.json<ApiSuccess<CloudWorkoutDraft>>().data).toMatchObject({ revision: 2, data: null });
+    expect((await app.inject({ method: "PUT", url: "/api/v1/drafts/plan", headers: auth,
+      payload: { expectedRevision: 1, data } })).statusCode).toBe(409);
+    const freestyle = { version: 1, userId: profile.id, entries: [{ key: randomUUID(),
+      exerciseId: "exercise-bench", exerciseName: "哑铃卧推", setType: "weight_reps", sets: [set] }],
+      durationMinutes: 30, restDurationSeconds: 90, restEndsAt: null, savedAt: Date.now() };
+    expect((await app.inject({ method: "PUT", url: "/api/v1/drafts/freestyle", headers: auth,
+      payload: { expectedRevision: 0, data: freestyle } })).statusCode).toBe(200);
+    const freeRead = await app.inject({ method: "GET", url: "/api/v1/drafts/freestyle", headers: auth });
+    expect(freeRead.json<ApiSuccess<CloudWorkoutDraft>>().data.data).toMatchObject(freestyle);
+  });
   it("keeps custom exercises private and preserves workout names after deletion", async function () {
     const auth = { authorization: "Bearer " + accessToken };
     const payload = { name: "我的绳索划船", muscleGroup: "背部", equipment: "绳索器械",

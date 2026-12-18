@@ -91,6 +91,15 @@ export interface CreateCustomExerciseRequest {
   safetyNotes?: string;
 }
 
+export type WorkoutDraftKind = "plan" | "freestyle";
+
+export interface CloudWorkoutDraft<T = unknown> {
+  kind: WorkoutDraftKind;
+  revision: number;
+  data: T | null;
+  updatedAt: IsoDateTime | null;
+}
+
 export interface KinesiologyMovement {
   id: string;
   name: string;

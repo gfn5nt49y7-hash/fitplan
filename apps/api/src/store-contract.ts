@@ -13,7 +13,9 @@ import type {
   RegisterRequest,
   UpdateProfileRequest,
   WeeklyStats,
-  WorkoutSession
+  WorkoutSession,
+  CloudWorkoutDraft,
+  WorkoutDraftKind
 } from "@fitplan/contracts";
 
 export interface PlanDetail {
@@ -38,6 +40,9 @@ export interface AppStore {
   getExercises(userId?: string): Promise<ExerciseSummary[]>;
   createCustomExercise(userId: string, input: CreateCustomExerciseRequest): Promise<ExerciseSummary>;
   deleteCustomExercise(userId: string, exerciseId: string): Promise<"deleted" | "in_use" | "not_found">;
+  getWorkoutDraft(userId: string, kind: WorkoutDraftKind): Promise<CloudWorkoutDraft>;
+  putWorkoutDraft(userId: string, kind: WorkoutDraftKind, expectedRevision: number,
+    data: unknown | null): Promise<{ draft: CloudWorkoutDraft; conflict: boolean }>;
   getKinesiologyModules(): Promise<KinesiologyModule[]>;
   listWorkouts(userId: string): Promise<WorkoutSession[]>;
   createWorkout(userId: string, input: CreateWorkoutSessionRequest): Promise<WorkoutSession>;

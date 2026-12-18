@@ -3,10 +3,12 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { ExerciseSummary, WorkoutSession, WorkoutSetType } from "@fitplan/contracts";
 import WorkoutSetEditor from "./WorkoutSetEditor.vue";
 import { apiRequest } from "./api";
+import { draftSync } from "./draft-sync";
 import { createFreestyleEntry, freestyleDraftKey, lastFreestyleSets, parseFreestyleDraft,
   toFreestyleExercises, type FreestyleEntry } from "./freestyle";
 
-const props = defineProps<{ userId: string; exercises: ExerciseSummary[]; workouts: WorkoutSession[] }>();
+const props = defineProps<{ userId: string; exercises: ExerciseSummary[]; workouts: WorkoutSession[];
+  syncStatus: "synced" | "pending" | "conflict" }>();
 const emit = defineEmits<{ saved: [workout: WorkoutSession]; close: []; createExercise: [] }>();
 let savedDraft: string | null = null;
 try { savedDraft = window.localStorage.getItem(freestyleDraftKey(props.userId)); } catch { /* Storage may be unavailable. */ }
@@ -25,13 +27,13 @@ const restRemaining = computed(() => Math.max(0, Math.ceil(((restEndsAt.value ??
 
 function persist() {
   if (discarding) return;
+  const value = { version: 1 as const, userId: props.userId, entries: entries.value,
+    durationMinutes: durationMinutes.value, restDurationSeconds: restDurationSeconds.value,
+    restEndsAt: restEndsAt.value, savedAt: Date.now() };
   try {
-    window.localStorage.setItem(freestyleDraftKey(props.userId), JSON.stringify({
-      version: 1, userId: props.userId, entries: entries.value,
-      durationMinutes: durationMinutes.value, restDurationSeconds: restDurationSeconds.value,
-      restEndsAt: restEndsAt.value
-    }));
+    window.localStorage.setItem(freestyleDraftKey(props.userId), JSON.stringify(value));
   } catch { /* Local storage may be unavailable. */ }
+  draftSync.save("freestyle", value);
 }
 watch([entries, durationMinutes, restDurationSeconds, restEndsAt], persist, { deep: true });
 onMounted(() => { timer = window.setInterval(() => {
@@ -84,6 +86,7 @@ function discardDraft() {
   if (!window.confirm("确定放弃这份自由训练草稿吗？")) return;
   discarding = true;
   try { window.localStorage.removeItem(freestyleDraftKey(props.userId)); } catch { /* Storage may be unavailable. */ }
+  draftSync.save("freestyle", null);
   entries.value = [];
   emit("close");
 }
@@ -107,6 +110,7 @@ async function saveWorkout() {
         durationMinutes: durationMinutes.value, exercises })
     });
     try { window.localStorage.removeItem(freestyleDraftKey(props.userId)); } catch { /* Storage may be unavailable. */ }
+    draftSync.save("freestyle", null);
     emit("saved", workout);
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "自由训练保存失败";
@@ -117,7 +121,7 @@ async function saveWorkout() {
 <template>
   <section id="freestyle-workout" class="workout-panel freestyle-panel">
     <div class="workout-header">
-      <div><p class="eyebrow">自由训练</p><h2>今天练什么，你来决定。</h2><p>随时添加或移除动作。未保存的内容会留在这台设备上。</p></div>
+      <div><p class="eyebrow">自由训练</p><h2>今天练什么，你来决定。</h2><p>随时添加或移除动作。{{ syncStatus === 'synced' ? '草稿已同步到云端。' : syncStatus === 'conflict' ? '草稿有版本冲突，请选择保留的版本。' : '草稿先保存在本机，联网后会同步。' }}</p></div>
       <button type="button" class="close-button" aria-label="关闭自由训练" @click="emit('close')">×</button>
     </div>
     <p v-if="error" class="alert" role="alert">{{ error }}</p>

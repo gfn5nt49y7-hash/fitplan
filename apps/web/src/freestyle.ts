@@ -16,6 +16,7 @@ export interface FreestyleDraft {
   durationMinutes: number;
   restDurationSeconds: number;
   restEndsAt: number | null;
+  savedAt?: number;
 }
 
 export function freestyleDraftKey(userId: string): string {

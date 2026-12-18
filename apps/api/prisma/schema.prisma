@@ -21,6 +21,7 @@ model User {
   customPlans  Plan[]           @relation("CustomPlanOwner")
   customExercises Exercise[]   @relation("CustomExerciseOwner")
   trainingGoal TrainingGoal?
+  workoutDrafts WorkoutDraft[]
 
   @@map("users")
 }
@@ -36,6 +37,18 @@ model TrainingGoal {
   user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("training_goals")
+}
+
+model WorkoutDraft {
+  userId    String   @map("user_id")
+  kind      String
+  revision  Int      @default(1)
+  payload   Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, kind])
+  @@map("workout_drafts")
 }
 
 model Session {

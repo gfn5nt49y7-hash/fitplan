@@ -19,7 +19,9 @@ import type {
   UpdateProfileRequest,
   WeeklyStats,
   WorkoutSession,
-  WorkoutSetType
+  WorkoutSetType,
+  CloudWorkoutDraft,
+  WorkoutDraftKind
 } from "@fitplan/contracts";
 import { kinesiologyModules } from "../kinesiology.js";
 import type { FitPlanStore, PlanDetail } from "./types.js";
@@ -75,6 +77,11 @@ function toExercise(row: ExerciseRow): ExerciseSummary {
     ...(row.trackingType ? { trackingType: row.trackingType as WorkoutSetType } : {}),
     ...(row.ownerId ? { isCustom: true } : {})
   };
+}
+
+function toCloudDraft(kind: WorkoutDraftKind, row?: { revision: number; payload: Prisma.JsonValue; updatedAt: Date } | null): CloudWorkoutDraft {
+  return { kind, revision: row?.revision ?? 0, data: row?.payload ?? null,
+    updatedAt: row?.updatedAt.toISOString() ?? null };
 }
 
 function toPlanSummary(row: PlanRow): PlanSummary {
@@ -504,6 +511,29 @@ export const prismaStore: FitPlanStore = {
       return result.count ? "deleted" as const : "not_found" as const;
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") return "in_use" as const;
+      throw error;
+    }
+  },
+
+  async getWorkoutDraft(userId: string, kind: WorkoutDraftKind) {
+    const row = await prisma.workoutDraft.findUnique({ where: { userId_kind: { userId, kind } } });
+    return toCloudDraft(kind, row);
+  },
+
+  async putWorkoutDraft(userId: string, kind: WorkoutDraftKind, expectedRevision: number, data: unknown | null) {
+    const payload = data === null ? Prisma.JsonNull : data as Prisma.InputJsonValue;
+    try {
+      const row = expectedRevision === 0
+        ? await prisma.workoutDraft.create({ data: { userId, kind, revision: 1, payload } })
+        : await prisma.workoutDraft.update({
+            where: { userId_kind: { userId, kind }, revision: expectedRevision },
+            data: { revision: { increment: 1 }, payload }
+          });
+      return { draft: toCloudDraft(kind, row), conflict: false };
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && ["P2002", "P2025"].includes(error.code)) {
+        return { draft: await prismaStore.getWorkoutDraft(userId, kind), conflict: true };
+      }
       throw error;
     }
   },

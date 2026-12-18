@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { warmupRoutines, type WarmupFocus } from "./warmup";
+import { warmupDetails } from "./warmup-details";
+import WarmupMotion from "./WarmupMotion.vue";
 
 const props = withDefaults(defineProps<{ focus?: WarmupFocus | null; startOpen?: boolean }>(), {
   focus: null,
@@ -8,8 +10,10 @@ const props = withDefaults(defineProps<{ focus?: WarmupFocus | null; startOpen?:
 });
 const open = ref(props.startOpen);
 const selected = ref<WarmupFocus | null>(props.focus);
+const playing = ref(true);
 watch(() => props.focus, (focus) => { selected.value = focus; });
 const routine = computed(() => warmupRoutines.find((item) => item.focus === selected.value) ?? null);
+const detail = computed(() => selected.value ? warmupDetails[selected.value] : null);
 </script>
 
 <template>
@@ -23,19 +27,28 @@ const routine = computed(() => warmupRoutines.find((item) => item.focus === sele
         <button v-for="item in warmupRoutines" :key="item.focus" type="button"
           :aria-pressed="selected === item.focus" @click="selected = item.focus">{{ item.label }}</button>
       </div>
-      <template v-if="routine">
+      <template v-if="routine && detail">
+        <div class="warmup-muscles">
+          <div class="warmup-section-head"><div><span>今天要准备的肌群</span><h4>{{ routine.label }}前，先让这些部位进入状态</h4></div><button type="button" :aria-pressed="!playing" @click="playing = !playing">{{ playing ? '暂停动画' : '播放动画' }}</button></div>
+          <div class="warmup-muscle-list"><div v-for="muscle in detail.muscles" :key="muscle.name"><strong>{{ muscle.name }}</strong><p>{{ muscle.role }}</p></div></div>
+        </div>
         <p class="warmup-intro">先轻松步行、骑车或原地踏步约 2–3 分钟，再做下面的动作。保持能正常说话的节奏。</p>
         <ol class="warmup-steps">
           <li v-for="(step, index) in routine.steps" :key="step.name">
             <span class="warmup-number">{{ String(index + 1).padStart(2, '0') }}</span>
-            <div><h4>{{ step.name }}</h4><p>{{ step.cue }}</p></div>
-            <strong>{{ step.amount }}</strong>
+            <WarmupMotion :motion="detail.steps[index].motion" :label="step.name" :paused="!playing" />
+            <div class="warmup-step-copy">
+              <div class="warmup-step-title"><h4>{{ step.name }}</h4><strong>{{ step.amount }}</strong></div>
+              <span class="warmup-target">准备：{{ detail.steps[index].target }}</span>
+              <p>{{ step.cue }}</p>
+              <details><summary>查看动作做法与注意点</summary><p><b>起始：</b>{{ detail.steps[index].setup }}</p><p><b>动作：</b>{{ detail.steps[index].action }}</p><p><b>留意：</b>{{ detail.steps[index].check }}</p></details>
+            </div>
           </li>
         </ol>
-        <p class="warmup-note">动作保持轻松、可控；如出现疼痛就停止该动作。热身组不算正式训练组。</p>
+        <p class="warmup-note">动画是动作方向示意，请按文字提示在舒适范围内缓慢完成。出现疼痛就停止该动作；热身组不算正式训练组。</p>
       </template>
       <p v-else class="warmup-prompt">选择今天要练的部位，查看对应的热身顺序。</p>
-      <p class="warmup-sources">参考：<a href="https://www.nasm.org/resource-center/blog/training/beginner-fitness-routine" target="_blank" rel="noreferrer">NASM 热身与动作模式</a> · <a href="https://www.acefitness.org/resources/everyone/blog/5779/the-common-mistakes-people-make-when-warming-up/" target="_blank" rel="noreferrer">ACE 动态热身</a> · <a href="https://www.acefitness.org/resources/everyone/blog/3789/the-most-effective-warm-up/" target="_blank" rel="noreferrer">ACE 热身动作示例</a></p>
+      <p class="warmup-sources">参考：<a href="https://www.nasm.org/resource-center/blog/training/beginner-fitness-routine" target="_blank" rel="noreferrer">NASM 热身原则</a> · <a href="https://www.acefitness.org/continuing-education/certified/september-2025/8951/a-pro-s-guide-to-muscle-mechanics-the-shoulders/" target="_blank" rel="noreferrer">ACE 肩部肌群</a> · <a href="https://www.nasm.org/resource-center/blog/recovery/active-recovery" target="_blank" rel="noreferrer">NASM 肩外旋</a> · <a href="https://www.acefitness.org/resources/everyone/blog/3789/the-most-effective-warm-up/" target="_blank" rel="noreferrer">ACE 热身动作</a></p>
     </div>
   </section>
 </template>

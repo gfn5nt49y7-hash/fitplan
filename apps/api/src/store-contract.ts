@@ -1,6 +1,7 @@
 import type {
   AuthSession,
   CreateCustomPlanRequest,
+  CreateCustomExerciseRequest,
   CreateWorkoutSessionRequest,
   ExerciseSummary,
   GoalSettings,
@@ -34,7 +35,9 @@ export interface AppStore {
   getPlan(planId: string, userId?: string): Promise<PlanDetail | undefined>;
   createCustomPlan(userId: string, input: CreateCustomPlanRequest): Promise<PlanDetail>;
   deleteCustomPlan(userId: string, planId: string): Promise<boolean>;
-  getExercises(): Promise<ExerciseSummary[]>;
+  getExercises(userId?: string): Promise<ExerciseSummary[]>;
+  createCustomExercise(userId: string, input: CreateCustomExerciseRequest): Promise<ExerciseSummary>;
+  deleteCustomExercise(userId: string, exerciseId: string): Promise<"deleted" | "in_use" | "not_found">;
   getKinesiologyModules(): Promise<KinesiologyModule[]>;
   listWorkouts(userId: string): Promise<WorkoutSession[]>;
   createWorkout(userId: string, input: CreateWorkoutSessionRequest): Promise<WorkoutSession>;

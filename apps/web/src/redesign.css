@@ -183,3 +183,29 @@ body{background:var(--paper);color:var(--ink)}
 .set-previous{flex-basis:100%;padding-left:34px;color:#7b8795;font-size:11px}.set-add{justify-self:start;margin-top:3px}
 .set-editor button:focus-visible,.rest-controls button:focus-visible,.draft-resume button:focus-visible{outline:3px solid #7391ff;outline-offset:2px}
 @media(max-width:620px){.draft-resume{flex-wrap:wrap}.draft-resume>div{flex-basis:100%}.rest-timer{align-items:flex-start;flex-direction:column}.set-editor-row{gap:7px;padding:10px}.set-values{flex-basis:calc(100% - 35px)}.set-previous{padding-left:0}.warmup-toggle{margin-left:32px}}
+
+/* Personal exercises and in-session substitution */
+.library-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.results-heading .library-create,.workout-options button{padding:10px 14px;border:1px solid #cbd7fc;border-radius:10px;background:#edf2ff;color:#244bce;font-weight:700;cursor:pointer}
+.custom-exercise-badge{display:inline-block;margin-left:6px;padding:3px 7px;border-radius:7px;background:#eef2ff;color:#4668cb;font-size:11px;font-weight:650;vertical-align:middle;letter-spacing:0}
+.exercise-card .exercise-delete{margin-top:14px;padding:6px 0;border:0;background:transparent;color:#758090;font-size:12px;cursor:pointer}
+.workout-options{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 18px;color:var(--muted);font-size:13px}
+.workout-replace-label{display:grid;gap:7px;max-width:440px;margin:0 0 18px;color:var(--muted);font-size:12px}
+.workout-replace-label select,.freestyle-exercise-actions select{max-width:100%;min-width:0;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);font:inherit;font-size:14px}
+.freestyle-create-exercise{margin:-10px 0 22px;padding:0;border:0;background:transparent;color:#2454d4;font-size:13px;font-weight:650;cursor:pointer}
+.freestyle-exercise-actions{align-items:end;flex-wrap:wrap}
+.freestyle-exercise-actions label:first-child{flex:1 1 190px}
+.exercise-modal-backdrop{position:fixed;inset:0;z-index:60;display:grid;place-items:center;overflow:auto;padding:16px;background:rgba(20,29,46,.48)}
+.exercise-modal{width:min(560px,100%);max-height:calc(100vh - 32px);overflow:auto;padding:clamp(20px,4vw,30px);border-radius:22px;background:#fff;box-shadow:0 20px 70px #101c3040}
+.exercise-modal-heading{display:flex;align-items:start;justify-content:space-between;gap:15px}
+.exercise-modal-heading h2{margin:0;font-size:clamp(1.35rem,3vw,1.8rem);letter-spacing:-.04em}
+.exercise-modal>p{margin:10px 0 20px;color:var(--muted);font-size:13px}
+.exercise-modal form{display:grid;gap:14px}
+.exercise-modal label{display:grid;gap:6px;color:#536074;font-size:12px;font-weight:600}
+.exercise-modal input,.exercise-modal select,.exercise-modal textarea{width:100%;min-width:0;padding:11px 12px;border:1px solid #dce2eb;border-radius:10px;background:#fff;color:var(--ink);font:inherit;font-size:15px}
+.exercise-modal-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.exercise-modal-footer{display:flex;justify-content:flex-end;gap:10px;margin-top:5px}
+.exercise-modal-footer button{padding:11px 18px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);font-weight:700;cursor:pointer}
+.exercise-modal-footer button[type=submit]{border-color:#3569ed;background:#3569ed;color:#fff}
+.exercise-modal-footer button:disabled{opacity:.55;cursor:default}
+@media(max-width:620px){.workout-options{align-items:start;flex-direction:column}.freestyle-exercise-actions label:first-child{flex-basis:100%}.exercise-modal-grid{grid-template-columns:1fr}.exercise-modal-backdrop{place-items:start center}.exercise-modal{max-height:calc(100vh - 32px)}}

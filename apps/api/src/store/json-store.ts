@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import type {
   AuthSession,
   CreateCustomPlanRequest,
+  CreateCustomExerciseRequest,
   CreateWorkoutSessionRequest,
   ExerciseSummary,
   GoalSettings,
@@ -526,6 +527,7 @@ const sessions = new Map<string, SessionRecord>();
 const workoutsByUser = new Map<string, WorkoutSession[]>();
 const customPlansByUser = new Map<string, PlanSummary[]>();
 const customPlanExercisesByUser = new Map<string, PlannedExercise[]>();
+const customExercisesByUser = new Map<string, ExerciseSummary[]>();
 const goalsByUser = new Map<string, GoalSettings>();
 
 interface PersistedStore {
@@ -536,6 +538,7 @@ interface PersistedStore {
   workouts: Array<[string, WorkoutSession[]]>;
   customPlans: Array<[string, PlanSummary[]]>;
   customPlanExercises: Array<[string, PlannedExercise[]]>;
+  customExercises?: Array<[string, ExerciseSummary[]]>;
   goals?: Array<[string, GoalSettings]>;
 }
 
@@ -564,6 +567,7 @@ function persistStore(): void {
     workouts: Array.from(workoutsByUser.entries()),
     customPlans: Array.from(customPlansByUser.entries()),
     customPlanExercises: Array.from(customPlanExercisesByUser.entries()),
+    customExercises: Array.from(customExercisesByUser.entries()),
     goals: Array.from(goalsByUser.entries())
   };
 
@@ -595,6 +599,9 @@ function loadPersistedStore(): void {
     }
     for (const [planId, plannedExercises] of snapshot.customPlanExercises ?? []) {
       customPlanExercisesByUser.set(planId, plannedExercises);
+    }
+    for (const [userId, userExercises] of snapshot.customExercises ?? []) {
+      customExercisesByUser.set(userId, userExercises);
     }
     for (const [userId, goals] of snapshot.goals ?? []) {
       goalsByUser.set(userId, goals);
@@ -644,7 +651,7 @@ function getPlan(planId: string, userId?: string) {
 
 function createCustomPlan(userId: string, input: CreateCustomPlanRequest) {
   const plannedExercises: PlannedExercise[] = input.exercises.map(function (item, index) {
-    const exercise = exerciseMap.get(item.exerciseId);
+    const exercise = findAccessibleExercise(userId, item.exerciseId);
     if (!exercise) throw new Error("Unknown exercise: " + item.exerciseId);
     return {
       id: randomUUID(),
@@ -686,8 +693,36 @@ function deleteCustomPlan(userId: string, planId: string): boolean {
   return true;
 }
 
-function getExercises(): ExerciseSummary[] {
-  return clone(exercises);
+function findAccessibleExercise(userId: string, exerciseId: string): ExerciseSummary | undefined {
+  return exerciseMap.get(exerciseId) ?? customExercisesByUser.get(userId)?.find((item) => item.id === exerciseId);
+}
+
+function getExercises(userId?: string): ExerciseSummary[] {
+  return clone(exercises.concat(userId ? customExercisesByUser.get(userId) ?? [] : []));
+}
+
+function createCustomExercise(userId: string, input: CreateCustomExerciseRequest): ExerciseSummary {
+  const id = randomUUID();
+  const exercise: ExerciseSummary = {
+    id, slug: "custom-" + id, name: input.name.trim(), muscleGroup: input.muscleGroup.trim(),
+    equipment: input.equipment.trim(), movementTags: [], instructions: input.instructions?.trim() ?? "",
+    safetyNotes: input.safetyNotes?.trim() ?? "", trackingType: input.trackingType, isCustom: true
+  };
+  customExercisesByUser.set(userId, (customExercisesByUser.get(userId) ?? []).concat(exercise));
+  persistStore();
+  return clone(exercise);
+}
+
+function deleteCustomExercise(userId: string, exerciseId: string): "deleted" | "in_use" | "not_found" {
+  const current = customExercisesByUser.get(userId) ?? [];
+  if (!current.some((item) => item.id === exerciseId)) return "not_found";
+  if ([...customPlanExercisesByUser.values()].some((items) => items.some((item) => item.exercise.id === exerciseId))) return "in_use";
+  customExercisesByUser.set(userId, current.filter((item) => item.id !== exerciseId));
+  for (const workout of workoutsByUser.get(userId) ?? []) {
+    for (const item of workout.exercises) if (item.exerciseId === exerciseId) delete item.exerciseId;
+  }
+  persistStore();
+  return "deleted";
 }
 
 function getKinesiologyModules(): KinesiologyModule[] {
@@ -812,6 +847,7 @@ function deleteUser(userId: string): boolean {
   usersByEmail.delete(user.email);
   workoutsByUser.delete(userId);
   goalsByUser.delete(userId);
+  customExercisesByUser.delete(userId);
   for (const plan of customPlansByUser.get(userId) ?? []) {
     customPlanExercisesByUser.delete(plan.id);
   }
@@ -949,6 +985,8 @@ export const jsonStore: FitPlanStore = {
   createCustomPlan,
   deleteCustomPlan,
   getExercises,
+  createCustomExercise,
+  deleteCustomExercise,
   getKinesiologyModules,
   listWorkouts,
   createWorkout,

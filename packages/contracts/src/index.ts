@@ -78,6 +78,17 @@ export interface ExerciseSummary {
   instructions: string;
   safetyNotes: string;
   mediaUrl?: string;
+  trackingType?: WorkoutSetType;
+  isCustom?: boolean;
+}
+
+export interface CreateCustomExerciseRequest {
+  name: string;
+  muscleGroup: string;
+  equipment: string;
+  trackingType: WorkoutSetType;
+  instructions?: string;
+  safetyNotes?: string;
 }
 
 export interface KinesiologyMovement {

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type {
   ApiSuccess,
   AuthSession,
+  ExerciseSummary,
   GoalSettings,
   KinesiologyModule,
   PlannedExercise,
@@ -41,6 +42,61 @@ afterEach(async function () {
 });
 
 describe("FitPlan API", function () {
+  it("keeps custom exercises private and preserves workout names after deletion", async function () {
+    const auth = { authorization: "Bearer " + accessToken };
+    const payload = { name: "我的绳索划船", muscleGroup: "背部", equipment: "绳索器械",
+      trackingType: "weight_reps", instructions: "稳定收肩胛" };
+    expect((await app.inject({ method: "POST", url: "/api/v1/exercises", payload })).statusCode).toBe(401);
+    expect((await app.inject({ method: "POST", url: "/api/v1/exercises", headers: auth,
+      payload: { ...payload, name: "" } })).statusCode).toBe(400);
+    const created = await app.inject({ method: "POST", url: "/api/v1/exercises", headers: auth, payload });
+    expect(created.statusCode).toBe(201);
+    const exercise = created.json<ApiSuccess<ExerciseSummary>>().data;
+    expect(exercise).toMatchObject({ name: payload.name, trackingType: "weight_reps", isCustom: true });
+    const mine = await app.inject({ method: "GET", url: "/api/v1/exercises", headers: auth });
+    expect(mine.json<ApiSuccess<ExerciseSummary[]>>().data.some((item) => item.id === exercise.id)).toBe(true);
+    const other = await registerUser("其他动作用户");
+    for (const headers of [{}, { authorization: "Bearer " + other.accessToken }]) {
+      const list = await app.inject({ method: "GET", url: "/api/v1/exercises", headers });
+      expect(list.json<ApiSuccess<ExerciseSummary[]>>().data.some((item) => item.id === exercise.id)).toBe(false);
+    }
+    const otherPlan = await app.inject({ method: "POST", url: "/api/v1/plans",
+      headers: { authorization: "Bearer " + other.accessToken }, payload: {
+        name: "不能引用别人的动作", focus: "back", estimatedMinutes: 30,
+        exercises: [{ exerciseId: exercise.id, targetSets: 3, targetReps: 8 }]
+      } });
+    expect(otherPlan.statusCode).toBe(400);
+    expect((await app.inject({ method: "DELETE", url: "/api/v1/exercises/" + exercise.id,
+      headers: { authorization: "Bearer " + other.accessToken } })).statusCode).toBe(404);
+
+    const workout = await app.inject({ method: "POST", url: "/api/v1/workouts", headers: auth,
+      payload: { performedAt: new Date().toISOString(), exercises: [{ exerciseId: exercise.id,
+        exerciseName: exercise.name, position: 1,
+        sets: [{ setNumber: 1, setType: "weight_reps", weightKg: 32.5, reps: 10 }] }] } });
+    expect(workout.statusCode).toBe(201);
+    expect(workout.json<ApiSuccess<WorkoutSession>>().data.exercises[0]?.exerciseId).toBe(exercise.id);
+    expect((await app.inject({ method: "DELETE", url: "/api/v1/exercises/" + exercise.id,
+      headers: auth })).statusCode).toBe(204);
+    const history = await app.inject({ method: "GET", url: "/api/v1/workouts", headers: auth });
+    expect(history.json<ApiSuccess<WorkoutSession[]>>().data[0]?.exercises[0]?.exerciseName).toBe(exercise.name);
+  });
+  it("prevents deleting an exercise still used by a saved custom plan", async function () {
+    const auth = { authorization: "Bearer " + accessToken };
+    const created = await app.inject({ method: "POST", url: "/api/v1/exercises", headers: auth,
+      payload: { name: "个人深蹲", muscleGroup: "腿部", equipment: "杠铃", trackingType: "weight_reps" } });
+    const exerciseId = created.json<ApiSuccess<ExerciseSummary>>().data.id;
+    const plan = await app.inject({ method: "POST", url: "/api/v1/plans", headers: auth,
+      payload: { name: "自定义腿部训练", focus: "legs", estimatedMinutes: 30,
+        exercises: [{ exerciseId, targetSets: 3, targetReps: 8 }] } });
+    expect(plan.statusCode).toBe(201);
+    expect((await app.inject({ method: "DELETE", url: "/api/v1/exercises/" + exerciseId,
+      headers: auth })).statusCode).toBe(409);
+    const planId = plan.json<ApiSuccess<{ plan: PlanSummary }>>().data.plan.id;
+    expect((await app.inject({ method: "DELETE", url: "/api/v1/plans/" + planId,
+      headers: auth })).statusCode).toBe(204);
+    expect((await app.inject({ method: "DELETE", url: "/api/v1/exercises/" + exerciseId,
+      headers: auth })).statusCode).toBe(204);
+  });
   it("saves goals per user and rejects invalid or unauthenticated changes", async function () {
     const auth = { authorization: "Bearer " + accessToken };
     const initial = await app.inject({ method: "GET", url: "/api/v1/goals", headers: auth });

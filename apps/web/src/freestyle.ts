@@ -45,7 +45,7 @@ export function lastFreestyleSets(workouts: WorkoutSession[], exercise: Exercise
 }
 
 export function createFreestyleEntry(exercise: ExerciseSummary, previous: WorkoutSet[] = []): FreestyleEntry {
-  const setType: WorkoutSetType = previous[0]?.setType
+  const setType: WorkoutSetType = exercise.trackingType ?? previous[0]?.setType
     ?? (exercise.slug === "plank" ? "time" : exercise.equipment === "无器械" ? "bodyweight" : "weight_reps");
   return {
     key: crypto.randomUUID(), exerciseId: exercise.id, exerciseName: exercise.name, setType,

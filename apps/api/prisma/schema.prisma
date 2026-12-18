@@ -19,6 +19,7 @@ model User {
   sessions     Session[]
   workouts     WorkoutSession[]
   customPlans  Plan[]           @relation("CustomPlanOwner")
+  customExercises Exercise[]   @relation("CustomExerciseOwner")
   trainingGoal TrainingGoal?
 
   @@map("users")
@@ -85,12 +86,16 @@ model Exercise {
   safetyNotes  String                     @map("safety_notes")
   mediaUrl     String?                    @map("media_url")
   isPublished  Boolean                    @default(false) @map("is_published")
+  ownerId      String?                    @map("owner_id")
+  trackingType String?                    @map("tracking_type")
   createdAt    DateTime                   @default(now()) @map("created_at")
   updatedAt    DateTime                   @updatedAt @map("updated_at")
   plans        PlanExercise[]
   workoutItems WorkoutSessionExercise[]
+  owner        User?                       @relation("CustomExerciseOwner", fields: [ownerId], references: [id], onDelete: Cascade)
 
   @@index([isPublished])
+  @@index([ownerId])
   @@map("exercises")
 }
 

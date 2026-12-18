@@ -104,6 +104,15 @@ const createCustomPlanSchema = z.object({
     .max(20)
 });
 
+const createCustomExerciseSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  muscleGroup: z.string().trim().min(1).max(40),
+  equipment: z.string().trim().min(1).max(40),
+  trackingType: z.enum(["weight_reps", "bodyweight", "time"]),
+  instructions: z.string().trim().max(500).optional(),
+  safetyNotes: z.string().trim().max(500).optional()
+});
+
 function success<T>(requestId: string, data: T): ApiSuccess<T> {
   return { data, requestId };
 }
@@ -275,8 +284,15 @@ export function buildApp(options: FastifyServerOptions = {}) {
     if (!parsed.success) {
       return reply.status(400).send(failure("VALIDATION_ERROR", "自定义计划格式不正确", request.id));
     }
-    const plan = await store.createCustomPlan(auth.user.id, parsed.data);
-    return reply.status(201).send(success(request.id, plan));
+    try {
+      const plan = await store.createCustomPlan(auth.user.id, parsed.data);
+      return reply.status(201).send(success(request.id, plan));
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("Unknown exercise:")) {
+        return reply.status(400).send(failure("EXERCISE_NOT_FOUND", "计划中有不可用的动作", request.id));
+      }
+      throw error;
+    }
   });
 
   app.delete<{ Params: { planId: string } }>("/api/v1/plans/:planId", async (request, reply) => {
@@ -291,9 +307,28 @@ export function buildApp(options: FastifyServerOptions = {}) {
     return reply.status(204).send();
   });
 
-  app.get("/api/v1/exercises", async (request) =>
-    success(request.id, await store.getExercises())
-  );
+  app.get("/api/v1/exercises", async (request) => {
+    const auth = await authenticate(request.headers.authorization);
+    return success(request.id, await store.getExercises(auth?.user.id));
+  });
+
+  app.post("/api/v1/exercises", async (request, reply) => {
+    const auth = await authenticate(request.headers.authorization);
+    if (!auth) return reply.status(401).send(failure("UNAUTHORIZED", "请先登录", request.id));
+    const parsed = createCustomExerciseSchema.safeParse(request.body);
+    if (!parsed.success) return reply.status(400).send(failure("VALIDATION_ERROR", "自定义动作格式不正确", request.id));
+    const exercise = await store.createCustomExercise(auth.user.id, parsed.data);
+    return reply.status(201).send(success(request.id, exercise));
+  });
+
+  app.delete<{ Params: { exerciseId: string } }>("/api/v1/exercises/:exerciseId", async (request, reply) => {
+    const auth = await authenticate(request.headers.authorization);
+    if (!auth) return reply.status(401).send(failure("UNAUTHORIZED", "请先登录", request.id));
+    const result = await store.deleteCustomExercise(auth.user.id, request.params.exerciseId);
+    if (result === "not_found") return reply.status(404).send(failure("EXERCISE_NOT_FOUND", "自定义动作不存在", request.id));
+    if (result === "in_use") return reply.status(409).send(failure("EXERCISE_IN_USE", "该动作已用于自定义计划，请先删除相关计划", request.id));
+    return reply.status(204).send();
+  });
 
   app.get("/api/v1/kinesiology", async (request) =>
     success(request.id, await store.getKinesiologyModules())

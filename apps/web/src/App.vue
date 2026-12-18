@@ -2,6 +2,7 @@
 import FitIcon from "./FitIcon.vue";
 import WorkoutSetEditor from "./WorkoutSetEditor.vue";
 import FreestyleWorkout from "./FreestyleWorkout.vue";
+import CustomExerciseForm from "./CustomExerciseForm.vue";
 import ListPager from "./ListPager.vue";
 import { watch, computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import type {
@@ -36,6 +37,7 @@ interface PlanDetail {
 
 interface DraftEntry {
   sets: EditableSet[];
+  replacementExerciseId?: string;
 }
 
 interface SavedWorkoutDraft {
@@ -88,6 +90,7 @@ const selectedPlan = ref<PlanDetail | null>(null);
 const activeDay = ref(1);
 const editingWorkout = ref<WorkoutSession | null>(null);
 const freestyleOpen = ref(false);
+const customExerciseOpen = ref(false);
 const loading = ref(true);
 const authLoading = ref(true);
 const saving = ref(false);
@@ -130,7 +133,8 @@ function readStoredDraft(userId: string): SavedWorkoutDraft | null {
       || !value.entries || typeof value.entries !== "object" || !Number.isInteger(value.activeDay)) return null;
     for (const entry of Object.values(value.entries)) {
       if (!Array.isArray(entry.sets) || entry.sets.length < 1 || entry.sets.length > 30
-        || !entry.sets.every(isEditableSet)) return null;
+        || !entry.sets.every(isEditableSet)
+        || (entry.replacementExerciseId !== undefined && typeof entry.replacementExerciseId !== "string")) return null;
     }
     return value;
   } catch { return null; }
@@ -212,6 +216,7 @@ const filteredExercises = computed(function () {
       !query ||
       exercise.name.toLowerCase().includes(query) ||
       exercise.muscleGroup.toLowerCase().includes(query) ||
+      exercise.equipment.toLowerCase().includes(query) ||
       exercise.instructions.toLowerCase().includes(query);
     const matchesMuscle =
       selectedMuscle.value === "全部" || exercise.muscleGroup === selectedMuscle.value;
@@ -250,7 +255,7 @@ const planDays = computed(function () {
 const activePlanExercises = computed(function () {
   return (selectedPlan.value?.exercises ?? []).filter(
     (item) => item.dayNumber === activeDay.value
-  );
+  ).map((item) => resolvePlannedExercise(item));
 });
 
 const progressDays = computed(function () {
@@ -328,6 +333,24 @@ function openFreestyle() {
   freestyleOpen.value = true;
   window.location.hash = "#/plans";
   window.setTimeout(() => document.querySelector("#freestyle-workout")?.scrollIntoView({ behavior: "smooth" }), 30);
+}
+function onCustomExerciseCreated(exercise: ExerciseSummary) {
+  exercises.value.push(exercise);
+  customExerciseOpen.value = false;
+  if (activePage.value === "library") {
+    selectedMuscle.value = "全部";
+    selectedEquipment.value = "全部";
+    exerciseQuery.value = exercise.name;
+  }
+  showNotice("自定义动作已保存");
+}
+async function removeCustomExercise(exercise: ExerciseSummary) {
+  if (!exercise.isCustom || !window.confirm(`确定删除「${exercise.name}」吗？已有训练记录会保留动作名称。`)) return;
+  try {
+    await apiRequest<void>("/api/v1/exercises/" + exercise.id, { method: "DELETE" });
+    exercises.value = exercises.value.filter((item) => item.id !== exercise.id);
+    showNotice("自定义动作已删除");
+  } catch (cause) { error.value = cause instanceof Error ? cause.message : "动作删除失败"; }
 }
 async function onFreestyleSaved(workout: WorkoutSession) {
   workouts.value.unshift(workout);
@@ -499,8 +522,43 @@ async function deleteAccount() {
 }
 
 function plannedSetType(item: PlannedExercise) {
-  return item.targetSeconds !== undefined ? "time" as const
-    : item.exercise.equipment === "无器械" ? "bodyweight" as const : "weight_reps" as const;
+  return item.exercise.trackingType ?? (item.targetSeconds !== undefined ? "time" as const
+    : item.exercise.equipment === "无器械" ? "bodyweight" as const : "weight_reps" as const);
+}
+function resolvePlannedExercise(item: PlannedExercise): PlannedExercise {
+  const replacementId = draft[item.id]?.replacementExerciseId;
+  const replacement = replacementId && exercises.value.find((exercise) => exercise.id === replacementId);
+  if (!replacement) return item;
+  return withReplacement(item, replacement);
+}
+function withReplacement(item: PlannedExercise, replacement: ExerciseSummary): PlannedExercise {
+  const type = replacement.trackingType ?? (replacement.slug === "plank" ? "time"
+    : replacement.equipment === "无器械" ? "bodyweight" : "weight_reps");
+  return { ...item, exercise: replacement,
+    targetReps: type === "time" ? undefined : item.targetReps ?? 10,
+    targetSeconds: type === "time" ? item.targetSeconds ?? 30 : undefined };
+}
+function replacePlanExercise(item: PlannedExercise, event: Event) {
+  const select = event.target as HTMLSelectElement;
+  const original = selectedPlan.value?.exercises.find((entry) => entry.id === item.id);
+  if (!original) return;
+  const nextId = select.value;
+  const currentId = draft[item.id]?.replacementExerciseId ?? original.exercise.id;
+  if (nextId === currentId) return;
+  if (activePlanExercises.value.some((other) => other.id !== item.id && other.exercise.id === nextId)) {
+    error.value = "这个动作已在当天训练中";
+    select.value = currentId;
+    return;
+  }
+  if (!window.confirm("替换会清空这个动作当前填写的组数据，继续吗？")) {
+    select.value = currentId;
+    return;
+  }
+  const next = exercises.value.find((exercise) => exercise.id === nextId);
+  if (!next) { select.value = currentId; return; }
+  draft[item.id] = { ...createPlanDraft(nextId === original.exercise.id ? original : withReplacement(original, next)),
+    ...(nextId === original.exercise.id ? {} : { replacementExerciseId: nextId }) };
+  error.value = "";
 }
 function lastSetsFor(exerciseId?: string, exerciseName?: string) {
   return workouts.value
@@ -1111,7 +1169,7 @@ onBeforeUnmount(function () {
 
     <FreestyleWorkout v-if="activePage === 'plans' && freestyleOpen && currentUser"
       :user-id="currentUser.id" :exercises="exercises" :workouts="workouts"
-      @saved="onFreestyleSaved" @close="freestyleOpen = false" />
+      @saved="onFreestyleSaved" @close="freestyleOpen = false" @create-exercise="customExerciseOpen = true" />
 
     <section v-if="activePage === 'library'" class="section library-section">
 
@@ -1209,23 +1267,25 @@ onBeforeUnmount(function () {
 
       <div class="results-heading">
         <strong>训练动作 <small>{{ filteredExercises.length }}</small></strong>
-        <button v-if="exerciseQuery || selectedMuscle !== '全部' || selectedEquipment !== '全部'"
+        <div class="library-actions"><button v-if="exerciseQuery || selectedMuscle !== '全部' || selectedEquipment !== '全部'"
           @click="exerciseQuery = ''; selectedMuscle = selectedEquipment = '全部'">清空筛选</button>
+          <button type="button" class="library-create" @click="customExerciseOpen = true">＋ 创建动作</button></div>
       </div>
       <div v-if="filteredExercises.length" class="exercise-library-grid">
         <article v-for="exercise in visibleRows(filteredExercises)" :key="exercise.id" class="exercise-card">
           <div class="exercise-title">
             <FitIcon :name="exercise.equipment === '无器械' ? 'body' : exercise.equipment.includes('哑铃') ? 'library' : 'machine'" />
-            <div><h3>{{ exercise.name }}</h3><small>{{ exercise.muscleGroup }} · {{ exercise.equipment }}</small></div>
+            <div><h3>{{ exercise.name }} <span v-if="exercise.isCustom" class="custom-exercise-badge">自定义</span></h3><small>{{ exercise.muscleGroup }} · {{ exercise.equipment }}</small></div>
           </div>
-          <p>{{ exercise.instructions }}</p>
-          <details>
+          <p>{{ exercise.instructions || '由你创建的动作，可用于计划和自由训练。' }}</p>
+          <details v-if="exercise.movementTags.length || exercise.safetyNotes">
             <summary>要点与安全提示<FitIcon name="down" /></summary>
             <div class="movement-tags">
               <span v-for="tag in exercise.movementTags" :key="tag">{{ tag }}</span>
             </div>
             <div class="safety-note">{{ exercise.safetyNotes }}</div>
           </details>
+          <button v-if="exercise.isCustom" type="button" class="exercise-delete" @click="removeCustomExercise(exercise)">删除动作</button>
         </article>
       </div>
       <div v-else class="empty-card">
@@ -1275,10 +1335,15 @@ onBeforeUnmount(function () {
         </button>
       </div>
 
+      <div class="workout-options"><span>本次训练可替换动作，原计划不会改变。</span><button type="button" @click="customExerciseOpen = true">＋ 新建动作</button></div>
+
       <form @submit.prevent="saveWorkout">
         <fieldset v-for="(item, index) in activePlanExercises" :key="item.id" class="exercise-fieldset">
           <legend><span>{{ formatIndex(index) }}</span>{{ item.exercise.name }}</legend>
           <p>{{ item.exercise.instructions }}</p>
+          <label class="workout-replace-label">替换本次动作
+            <select :value="item.exercise.id" @change="replacePlanExercise(item, $event)"><option v-for="exercise in exercises" :key="exercise.id" :value="exercise.id">{{ exercise.name }} · {{ exercise.muscleGroup }}</option></select>
+          </label>
           <WorkoutSetEditor v-model="draft[item.id].sets" :previous-sets="lastSetsFor(item.exercise.id, item.exercise.name)" show-completion @completed="startRestTimer" />
         </fieldset>
         <button class="save-button" type="submit" :disabled="saving">{{ saving ? "正在保存…" : "保存本次训练" }}</button>
@@ -1375,6 +1440,8 @@ onBeforeUnmount(function () {
       </div>
     </section>
     </main>
+
+    <CustomExerciseForm v-if="customExerciseOpen" @created="onCustomExerciseCreated" @close="customExerciseOpen = false" />
 
     <div v-if="notice" class="toast" role="status">{{ notice }}</div>
 

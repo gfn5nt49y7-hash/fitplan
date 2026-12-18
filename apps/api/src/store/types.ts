@@ -1,6 +1,7 @@
 import type {
   AuthSession,
   CreateCustomPlanRequest,
+  CreateCustomExerciseRequest,
   CreateWorkoutSessionRequest,
   ExerciseSummary,
   GoalSettings,
@@ -51,7 +52,9 @@ export interface FitPlanStore {
   getPlan(planId: string, userId?: string): MaybePromise<PlanDetail | undefined>;
   createCustomPlan(userId: string, input: CreateCustomPlanRequest): MaybePromise<PlanDetail>;
   deleteCustomPlan(userId: string, planId: string): MaybePromise<boolean>;
-  getExercises(): MaybePromise<ExerciseSummary[]>;
+  getExercises(userId?: string): MaybePromise<ExerciseSummary[]>;
+  createCustomExercise(userId: string, input: CreateCustomExerciseRequest): MaybePromise<ExerciseSummary>;
+  deleteCustomExercise(userId: string, exerciseId: string): MaybePromise<"deleted" | "in_use" | "not_found">;
   getKinesiologyModules(): MaybePromise<KinesiologyModule[]>;
 
   listWorkouts(userId: string): MaybePromise<WorkoutSession[]>;

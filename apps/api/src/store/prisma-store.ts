@@ -4,6 +4,7 @@ import type {
   AuthSession,
   ClientSource,
   CreateCustomPlanRequest,
+  CreateCustomExerciseRequest,
   CreateWorkoutSessionRequest,
   ExerciseSummary,
   GoalSettings,
@@ -44,6 +45,8 @@ type ExerciseRow = {
   instructions: string;
   safetyNotes: string;
   mediaUrl: string | null;
+  ownerId: string | null;
+  trackingType: string | null;
 };
 
 type PlanRow = {
@@ -68,7 +71,9 @@ function toExercise(row: ExerciseRow): ExerciseSummary {
     movementTags: row.movementTags,
     instructions: row.instructions,
     safetyNotes: row.safetyNotes,
-    ...(row.mediaUrl ? { mediaUrl: row.mediaUrl } : {})
+    ...(row.mediaUrl ? { mediaUrl: row.mediaUrl } : {}),
+    ...(row.trackingType ? { trackingType: row.trackingType as WorkoutSetType } : {}),
+    ...(row.ownerId ? { isCustom: true } : {})
   };
 }
 
@@ -203,11 +208,11 @@ async function resolvePlanName(
 }
 
 /** 只保留数据库里真实存在的动作 ID，避免外键约束报错 */
-async function filterKnownExerciseIds(ids: Array<string | undefined>): Promise<Set<string>> {
+async function filterKnownExerciseIds(ids: Array<string | undefined>, userId: string): Promise<Set<string>> {
   const candidates = ids.filter((id): id is string => Boolean(id));
   if (candidates.length === 0) return new Set();
   const rows = await prisma.exercise.findMany({
-    where: { id: { in: Array.from(new Set(candidates)) } },
+    where: { id: { in: Array.from(new Set(candidates)) }, OR: [{ isPublished: true }, { ownerId: userId }] },
     select: { id: true }
   });
   return new Set(rows.map((row) => row.id));
@@ -371,8 +376,11 @@ export const prismaStore: FitPlanStore = {
 
   async deleteUser(userId: string) {
     try {
-      // 外键都是 onDelete: Cascade，删除用户会连带清掉会话、训练记录、自定义计划
-      await prisma.user.delete({ where: { id: userId } });
+      await prisma.$transaction(async (tx) => {
+        // 自定义计划先删除，避免其中的动作引用阻止用户自定义动作级联删除。
+        await tx.plan.deleteMany({ where: { ownerId: userId, isCustom: true } });
+        await tx.user.delete({ where: { id: userId } });
+      });
       return true;
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
@@ -423,7 +431,7 @@ export const prismaStore: FitPlanStore = {
   },
 
   async createCustomPlan(userId: string, input: CreateCustomPlanRequest) {
-    const known = await filterKnownExerciseIds(input.exercises.map((item) => item.exerciseId));
+    const known = await filterKnownExerciseIds(input.exercises.map((item) => item.exerciseId), userId);
     for (const item of input.exercises) {
       if (!known.has(item.exerciseId)) throw new Error("Unknown exercise: " + item.exerciseId);
     }
@@ -466,12 +474,38 @@ export const prismaStore: FitPlanStore = {
     return result.count > 0;
   },
 
-  async getExercises() {
+  async getExercises(userId?: string) {
     const rows = await prisma.exercise.findMany({
-      where: { isPublished: true },
+      where: userId ? { OR: [{ isPublished: true }, { ownerId: userId }] } : { isPublished: true },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }]
     });
     return rows.map(toExercise);
+  },
+
+  async createCustomExercise(userId: string, input: CreateCustomExerciseRequest) {
+    const id = randomUUID();
+    const row = await prisma.exercise.create({ data: {
+      id, slug: "custom-" + id, name: input.name.trim(), muscleGroup: input.muscleGroup.trim(),
+      equipment: input.equipment.trim(), trackingType: input.trackingType,
+      instructions: input.instructions?.trim() ?? "", safetyNotes: input.safetyNotes?.trim() ?? "",
+      movementTags: [], isPublished: false, ownerId: userId
+    } });
+    return toExercise(row);
+  },
+
+  async deleteCustomExercise(userId: string, exerciseId: string) {
+    const used = await prisma.planExercise.count({ where: { exerciseId } });
+    if (used) {
+      const owned = await prisma.exercise.count({ where: { id: exerciseId, ownerId: userId } });
+      return owned ? "in_use" as const : "not_found" as const;
+    }
+    try {
+      const result = await prisma.exercise.deleteMany({ where: { id: exerciseId, ownerId: userId } });
+      return result.count ? "deleted" as const : "not_found" as const;
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") return "in_use" as const;
+      throw error;
+    }
   },
 
   async getKinesiologyModules(): Promise<KinesiologyModule[]> {
@@ -493,7 +527,7 @@ export const prismaStore: FitPlanStore = {
   async createWorkout(userId: string, input: CreateWorkoutSessionRequest) {
     const plan = await resolvePlanName(input.planId, input.planDay, userId);
     const known = await filterKnownExerciseIds(
-      input.exercises.map((exercise) => exercise.exerciseId)
+      input.exercises.map((exercise) => exercise.exerciseId), userId
     );
 
     const row = await prisma.workoutSession.create({
@@ -509,7 +543,7 @@ export const prismaStore: FitPlanStore = {
   async updateWorkout(userId: string, workoutId: string, input: CreateWorkoutSessionRequest) {
     const plan = await resolvePlanName(input.planId, input.planDay, userId);
     const known = await filterKnownExerciseIds(
-      input.exercises.map((exercise) => exercise.exerciseId)
+      input.exercises.map((exercise) => exercise.exerciseId), userId
     );
 
     return prisma.$transaction(async (tx) => {

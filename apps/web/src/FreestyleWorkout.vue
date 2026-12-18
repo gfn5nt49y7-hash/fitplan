@@ -7,7 +7,7 @@ import { createFreestyleEntry, freestyleDraftKey, lastFreestyleSets, parseFreest
   toFreestyleExercises, type FreestyleEntry } from "./freestyle";
 
 const props = defineProps<{ userId: string; exercises: ExerciseSummary[]; workouts: WorkoutSession[] }>();
-const emit = defineEmits<{ saved: [workout: WorkoutSession]; close: [] }>();
+const emit = defineEmits<{ saved: [workout: WorkoutSession]; close: []; createExercise: [] }>();
 let savedDraft: string | null = null;
 try { savedDraft = window.localStorage.getItem(freestyleDraftKey(props.userId)); } catch { /* Storage may be unavailable. */ }
 const stored = parseFreestyleDraft(savedDraft, props.userId);
@@ -55,6 +55,24 @@ function changeSetType(entry: FreestyleEntry, type: WorkoutSetType) {
   entry.setType = type;
   entry.sets = entry.sets.map((set) => ({ ...set, setType: type,
     weightKg: type === "bodyweight" ? "" : set.weightKg }));
+}
+function replaceExercise(entry: FreestyleEntry, event: Event) {
+  const select = event.target as HTMLSelectElement;
+  const nextId = select.value;
+  if (nextId === entry.exerciseId) return;
+  if (entries.value.some((other) => other.key !== entry.key && other.exerciseId === nextId)) {
+    error.value = "这个动作已在本次训练中";
+    select.value = entry.exerciseId;
+    return;
+  }
+  if (!window.confirm("替换会清空这个动作当前填写的组数据，继续吗？")) {
+    select.value = entry.exerciseId;
+    return;
+  }
+  const exercise = props.exercises.find((item) => item.id === nextId);
+  if (!exercise) { select.value = entry.exerciseId; return; }
+  Object.assign(entry, createFreestyleEntry(exercise, lastFreestyleSets(props.workouts, exercise)), { key: entry.key });
+  error.value = "";
 }
 function startRestTimer() { restEndsAt.value = Date.now() + restDurationSeconds.value * 1000; now.value = Date.now(); }
 function setRestDuration(seconds: number) { restDurationSeconds.value = seconds; if (restEndsAt.value) startRestTimer(); }
@@ -108,6 +126,7 @@ async function saveWorkout() {
       <button type="button" :disabled="entries.length >= 50 || !selectedExerciseId" @click="addExercise">＋ 添加动作</button>
       <label>训练时长（分钟）<input v-model.number="durationMinutes" type="number" min="1" max="1440" /></label>
     </div>
+    <button type="button" class="freestyle-create-exercise" @click="emit('createExercise')">动作不在列表？创建自己的动作</button>
     <div v-if="entries.length" class="rest-timer" aria-live="polite">
       <div><span>组间休息</span><strong>{{ restEndsAt ? `${Math.floor(restRemaining / 60)}:${String(restRemaining % 60).padStart(2, '0')}` : '准备就绪' }}</strong></div>
       <div class="rest-controls"><button v-for="seconds in [60, 90, 120]" :key="seconds" type="button" :aria-pressed="restDurationSeconds === seconds" @click="setRestDuration(seconds)">{{ seconds }} 秒</button><button v-if="restEndsAt" type="button" @click="restEndsAt = null">结束休息</button></div>
@@ -117,6 +136,7 @@ async function saveWorkout() {
       <fieldset v-for="(entry, index) in entries" :key="entry.key" class="exercise-fieldset">
         <legend><span>{{ String(index + 1).padStart(2, '0') }}</span>{{ entry.exerciseName }}</legend>
         <div class="freestyle-exercise-actions">
+          <label>替换本次动作<select :value="entry.exerciseId" @change="replaceExercise(entry, $event)"><option v-for="exercise in exercises" :key="exercise.id" :value="exercise.id">{{ exercise.name }} · {{ exercise.muscleGroup }}</option></select></label>
           <label>记录方式<select :value="entry.setType" @change="changeSetType(entry, ($event.target as HTMLSelectElement).value as WorkoutSetType)"><option value="weight_reps">重量和次数</option><option value="bodyweight">自重和次数</option><option value="time">持续时间</option></select></label>
           <button type="button" @click="entries.splice(index, 1)">移除动作</button>
         </div>

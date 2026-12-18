@@ -4,6 +4,8 @@ import type { ExerciseSummary, WorkoutSession, WorkoutSetType } from "@fitplan/c
 import WorkoutSetEditor from "./WorkoutSetEditor.vue";
 import { apiRequest } from "./api";
 import { draftSync } from "./draft-sync";
+import WarmupGuide from "./WarmupGuide.vue";
+import { warmupFocusForMuscleGroup } from "./warmup";
 import { createFreestyleEntry, freestyleDraftKey, lastFreestyleSets, parseFreestyleDraft,
   toFreestyleExercises, type FreestyleEntry } from "./freestyle";
 
@@ -24,6 +26,8 @@ const saving = ref(false);
 let timer: number | undefined;
 let discarding = false;
 const restRemaining = computed(() => Math.max(0, Math.ceil(((restEndsAt.value ?? 0) - now.value) / 1000)));
+const warmupFocus = computed(() => warmupFocusForMuscleGroup(
+  props.exercises.find((exercise) => exercise.id === entries.value[0]?.exerciseId)?.muscleGroup));
 
 function persist() {
   if (discarding) return;
@@ -131,6 +135,7 @@ async function saveWorkout() {
       <label>训练时长（分钟）<input v-model.number="durationMinutes" type="number" min="1" max="1440" /></label>
     </div>
     <button type="button" class="freestyle-create-exercise" @click="emit('createExercise')">动作不在列表？创建自己的动作</button>
+    <WarmupGuide :focus="warmupFocus" start-open />
     <div v-if="entries.length" class="rest-timer" aria-live="polite">
       <div><span>组间休息</span><strong>{{ restEndsAt ? `${Math.floor(restRemaining / 60)}:${String(restRemaining % 60).padStart(2, '0')}` : '准备就绪' }}</strong></div>
       <div class="rest-controls"><button v-for="seconds in [60, 90, 120]" :key="seconds" type="button" :aria-pressed="restDurationSeconds === seconds" @click="setRestDuration(seconds)">{{ seconds }} 秒</button><button v-if="restEndsAt" type="button" @click="restEndsAt = null">结束休息</button></div>

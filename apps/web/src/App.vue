@@ -25,12 +25,14 @@ import AuthView from "./AuthView.vue";
 import EvidenceSources from "./EvidenceSources.vue";
 import MuscleAnatomy from "./MuscleAnatomy.vue";
 import TrainingLogic from "./TrainingLogic.vue";
+import WarmupGuide from "./WarmupGuide.vue";
 import { apiRequest, clearAccessToken, downloadWorkoutExport, getAccessToken } from "./api";
 import { createEditableSet, isEditableSet, toWorkoutSets, type EditableSet } from "./workout-draft";
 import { exerciseProgress, loggedExercises } from "./exercise-progress";
 import { bestForGoal, buildWeeklyReviews } from "./weekly-review";
 import { buildTrainingAnalysis } from "./training-analysis";
 import { draftSync } from "./draft-sync";
+import { warmupFocusForPlan } from "./warmup";
 
 interface PlanDetail {
   plan: PlanSummary;
@@ -205,6 +207,8 @@ const splitPlans = computed(() => ["split-3", "split-4", "split-5"].map(slug =>
 const chosenSplit = ref("split-3");
 const chosenDay = ref(1);
 const featuredSplit = computed(() => splitPlans.value.find(plan => plan?.slug === chosenSplit.value));
+const featuredWarmupFocus = computed(() => featuredSplit.value
+  ? warmupFocusForPlan(featuredSplit.value, chosenDay.value) : null);
 watch(chosenSplit, () => { chosenDay.value = 1; });
 async function startFeaturedDay() {
   if (!featuredSplit.value) return;
@@ -264,6 +268,8 @@ const activePlanExercises = computed(function () {
     (item) => item.dayNumber === activeDay.value
   ).map((item) => resolvePlannedExercise(item));
 });
+const activeWarmupFocus = computed(() => selectedPlan.value
+  ? warmupFocusForPlan(selectedPlan.value.plan, activeDay.value) : null);
 
 const progressDays = computed(function () {
   const formatter = new Intl.DateTimeFormat("zh-CN", { weekday: "short" });
@@ -1132,6 +1138,7 @@ onBeforeUnmount(function () {
               <button type="button" @click="startFeaturedDay">开始第 {{ chosenDay }} 天训练 <span aria-hidden="true">→</span></button>
             </div>
           </article>
+          <WarmupGuide :focus="featuredWarmupFocus" />
         </div>
         <section v-if="filteredPlans.length" class="my-plans">
           <h2>我的计划</h2>
@@ -1385,6 +1392,8 @@ onBeforeUnmount(function () {
           第 {{ day }} 天 · {{ dayLabel(selectedPlan.plan, day) }}
         </button>
       </div>
+
+      <WarmupGuide :focus="activeWarmupFocus" start-open />
 
       <div class="workout-options"><span>本次训练可替换动作，原计划不会改变。</span><button type="button" @click="customExerciseOpen = true">＋ 新建动作</button></div>
 

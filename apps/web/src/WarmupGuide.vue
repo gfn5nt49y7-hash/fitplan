@@ -10,10 +10,10 @@ const props = withDefaults(defineProps<{ focus?: WarmupFocus | null; startOpen?:
 });
 const open = ref(props.startOpen);
 const selected = ref<WarmupFocus | null>(props.focus);
-const selectedStep = ref(0);
+const selectedStep = ref(2);
 const playing = ref(true);
 watch(() => props.focus, (focus) => { selected.value = focus; });
-watch(selected, () => { selectedStep.value = 0; });
+watch(selected, () => { selectedStep.value = 2; });
 const routine = computed(() => warmupRoutines.find((item) => item.focus === selected.value) ?? null);
 const detail = computed(() => selected.value ? warmupDetails[selected.value] : null);
 </script>

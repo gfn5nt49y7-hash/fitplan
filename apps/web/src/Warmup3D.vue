@@ -79,25 +79,25 @@ function moveBone(name: string, x = 0, y = 0, z = 0) {
 
 function applyPose(motion: WarmupMotion, time: number) {
   resetBones();
-  const beat = Math.sin(time * Math.PI * 2 / 3);
-  const amount = (1 - Math.cos(time * Math.PI * 2 / 3)) / 2;
+  const beat = Math.sin(time * Math.PI * 2 / 2.4);
+  const amount = (1 - Math.cos(time * Math.PI * 2 / 2.4)) / 2;
   const arms = (right: [number, number, number], left: [number, number, number]) => {
     setBone("upper_arm_r", ...right);
     setBone("upper_arm_l", ...left);
   };
   switch (motion) {
     case "circle":
-      arms([-.18 + .28 * beat, 0, -.45 - .32 * amount], [-.18 - .28 * beat, 0, .45 + .32 * amount]);
+      arms([-.18 + .45 * beat, 0, -.65 - .5 * amount], [-.18 - .45 * beat, 0, .65 + .5 * amount]);
       break;
     case "swing":
-      arms([-.25 - .85 * amount, 0, -1.15 + .3 * amount], [-.25 - .85 * amount, 0, 1.15 - .3 * amount]);
+      arms([-.25 - 1.15 * amount, 0, -1.2 + .7 * amount], [-.25 - 1.15 * amount, 0, 1.2 - .7 * amount]);
       break;
     case "wallPush":
-      arms([-1.35 + .2 * amount, 0, -.16], [-1.35 + .2 * amount, 0, .16]);
-      setBone("forearm_r", -.1 - .65 * amount);
-      setBone("forearm_l", -.1 - .65 * amount);
-      setBone("spine_02", -.11 * amount);
-      moveBone("pelvis", 0, 0, .09 * amount);
+      arms([-1.35 + .3 * amount, 0, -.16], [-1.35 + .3 * amount, 0, .16]);
+      setBone("forearm_r", -.1 - .95 * amount);
+      setBone("forearm_l", -.1 - .95 * amount);
+      setBone("spine_02", -.16 * amount);
+      moveBone("pelvis", 0, 0, .13 * amount);
       break;
     case "press":
       arms([-.15, 0, -1.15 - 1.35 * amount], [-.15, 0, 1.15 + 1.35 * amount]);
@@ -106,13 +106,13 @@ function applyPose(motion: WarmupMotion, time: number) {
       break;
     case "externalRotation":
       arms([-.06, 0, -.15], [-.06, 0, .15]);
-      setBone("forearm_r", -1.3, .65 * amount, 0);
-      setBone("forearm_l", -1.3, -.65 * amount, 0);
+      setBone("forearm_r", -1.3, 1.1 * amount, 0);
+      setBone("forearm_l", -1.3, -1.1 * amount, 0);
       break;
     case "wallSlide":
-      arms([-.15, 0, -1.05 - .9 * amount], [-.15, 0, 1.05 + .9 * amount]);
-      setBone("forearm_r", -.42);
-      setBone("forearm_l", -.42);
+      arms([-.15, 0, -1.05 - 1.3 * amount], [-.15, 0, 1.05 + 1.3 * amount]);
+      setBone("forearm_r", 0, 0, -.7 * (1 - amount));
+      setBone("forearm_l", 0, 0, .7 * (1 - amount));
       break;
     case "torso":
       setBone("spine_02", 0, .26 * beat);
@@ -120,22 +120,22 @@ function applyPose(motion: WarmupMotion, time: number) {
       arms([-.22, 0, -.4], [-.22, 0, .4]);
       break;
     case "scapula":
-      setBone("scapula_r", 0, -.12 * amount, -.05 * amount);
-      setBone("scapula_l", 0, .12 * amount, .05 * amount);
+      setBone("scapula_r", 0, -.2 * amount, -.08 * amount);
+      setBone("scapula_l", 0, .2 * amount, .08 * amount);
       break;
     case "row":
-      arms([-1.2 + .7 * amount, 0, -.22 - .25 * amount], [-1.2 + .7 * amount, 0, .22 + .25 * amount]);
-      setBone("forearm_r", -.5 * amount);
-      setBone("forearm_l", -.5 * amount);
+      arms([-1.4 + 1.9 * amount, 0, -.12], [-1.4 + 1.9 * amount, 0, .12]);
+      setBone("forearm_r", -1.8 * amount);
+      setBone("forearm_l", -1.8 * amount);
       break;
     case "ankle":
-      setBone("foot_r", .22 * beat, .22 * Math.cos(time * Math.PI * 2 / 3));
+      setBone("foot_r", .38 * beat, .38 * Math.cos(time * Math.PI * 2 / 2.4));
       setBone("thigh_r", -.15);
       setBone("shin_r", .25);
       break;
     case "hip":
-      moveBone("pelvis", .045 * Math.cos(time * Math.PI * 2 / 3), 0, .04 * beat);
-      setBone("pelvis", 0, .12 * beat);
+      moveBone("pelvis", .08 * Math.cos(time * Math.PI * 2 / 2.4), 0, .07 * beat);
+      setBone("pelvis", 0, .2 * beat);
       break;
     case "squat":
       break;
@@ -153,9 +153,20 @@ function resize() {
 
 function setView(next: "front" | "side" | "back") {
   view.value = next;
-  const points = { front: [1.8, 1.5, 2.8], side: [3.2, 1.5, 0], back: [0, 1.5, -3.2] } as const;
+  const framing = props.motion === "ankle" ? { target: .45, distance: 2.15 }
+    : props.motion === "hip" ? { target: .95, distance: 2.4 }
+    : props.motion === "wallPush" || props.motion === "squat" ? { target: .83, distance: 3.2 }
+    : props.motion === "wallSlide" || props.motion === "press" ? { target: 1.3, distance: 2.4 }
+    : { target: 1.23, distance: 2.05 };
+  const { target, distance } = framing;
+  const points = {
+    front: [distance * .52, target + .2, distance * .85],
+    side: [distance, target + .2, 0],
+    back: [0, target + .2, -distance]
+  } as const;
   const point = points[next];
   camera?.position.set(point[0], point[1], point[2]);
+  controls?.target.set(0, target, 0);
   controls?.update();
 }
 
@@ -169,14 +180,18 @@ function tick(now: number) {
       mixer?.stopAllAction();
       resetBones();
       lastMotion = props.motion;
-      setView(props.motion === "wallPush" ? "side" : "front");
+      elapsed = 0;
+      setView(props.motion === "wallPush" || props.motion === "row" ? "side" : props.motion === "scapula" ? "back" : "front");
       const squat = loadedClips.find(clip => clip.name === "squat");
       if (props.motion === "squat" && squat) mixer?.clipAction(squat).reset().play();
     }
     if (props.motion === "squat" && mixer) {
       if (!props.paused) mixer.update(dt);
     } else applyPose(props.motion, elapsed);
-    if (wall) wall.visible = props.motion === "wallPush";
+    if (wall) {
+      wall.visible = props.motion === "wallPush" || props.motion === "wallSlide";
+      wall.position.z = props.motion === "wallSlide" ? -.2 : .67;
+    }
   }
   controls?.update();
   if (!document.hidden) renderer?.render(scene, camera);
